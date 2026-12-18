@@ -28,6 +28,27 @@ Leave the app running for **6 PM IST weekday updates**. After a stop, target or 
 
 Use `docker compose stop` to pause. Run `docker compose start` and reopen the dashboard to resume. Docker keeps your history in a volume.
 
+## Private Telegram reports on Oracle (optional)
+
+For Ubuntu with a running Docker container named `swing-screener` and the existing weekday tracker. The notifier reads the saved paper portfolio. It needs only outbound HTTPS.
+
+1. Open [@BotFather](https://t.me/BotFather), send `/newbot` and create a dedicated bot with a username ending in `bot`.
+2. In your Oracle SSH terminal, run the installer from the repository root.
+
+   ```sh
+   sudo python3 -I deploy/swing_telegram.py install
+   ```
+
+3. Paste the bot token at the hidden prompt. Open the bot link printed by the installer, tap **Start** and send the full `/start …` line it displays. Press Enter in SSH and enter the six-digit code from your bot.
+4. Run `sudo /usr/local/sbin/swing-telegram test` to send the latest saved report to your private Telegram chat. This shares paper positions and P/L with Telegram. Bot chats are not end-to-end encrypted.
+
+The timer checks at **6:10 PM and 6:45 PM IST** on weekdays. It skips confirmed NSE holidays and reports already delivered for that session. If the close is still missing at the second check, you get a data warning. This is an end-of-day summary. Intraday alerts require a live feed.
+
+- Check the timer with `TZ=Asia/Kolkata systemctl list-timers --all swing-telegram.timer`.
+- Check the last run with `sudo journalctl -u swing-telegram.service -n 15 --no-pager`.
+- Pause reports with `sudo systemctl disable --now swing-telegram.timer`.
+- Keep the token private. The installer saves it in `/var/lib/swing-telegram/config.json` with root-only access. For a leaked token, revoke it in BotFather and repeat setup with the replacement.
+
 ---
 
 | |
