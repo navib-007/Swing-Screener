@@ -58,7 +58,8 @@ webencodings # Installed as dependency for html5lib
 # advanced-ta and pandas-ta-remake have conflicting numpy constraints;
 # installed separately with --no-deps in Dockerfile and CI workflow
 # pandas-ta-remake (excluded from requirements.txt, installed via --no-deps)
-streamlit
+streamlit==1.52.2
+apscheduler>=3.10,<4
 streamlit-local-storage>=0.0.1
 chromadb>=1.0.0
 mplfinance>=0.12.9b7

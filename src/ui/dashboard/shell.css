@@ -1,0 +1,9 @@
+/* Keep the Streamlit tools inside the same margins as the dashboard. */
+.stApp {--gutter:max(4.5vw, (100vw - 1360px) / 2);font-family:SwingInter,sans-serif}
+header[data-testid="stHeader"], [data-testid="stToolbar"] {display:none}
+.stMainBlockContainer.block-container {padding:0 var(--gutter) 48px;max-width:none}
+.stMainBlockContainer:has(.st-key-swing_board) {padding:0}
+div[data-testid="stElementContainer"]:has(.st-key-tools_nav), .st-key-tools_nav {margin-bottom:16px}
+.section-header {font-weight:600;color:#65748f}
+.stApp .stButton button, .stApp .stDownloadButton button {min-height:42px;border-radius:9px}
+@media(max-width:670px){.stApp{--gutter:16px}}

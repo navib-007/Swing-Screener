@@ -1,0 +1,140 @@
+"""Accounting and exit-day reinvestment using offline daily bars."""
+
+import json
+import tempfile
+import unittest
+from dataclasses import asdict, replace
+from datetime import timedelta
+from unittest.mock import Mock, patch
+
+import pandas as pd
+
+from test_swing import FRIDAY, MONDAY, plan, quote, setup
+from swing.engine import (CORPUS, INITIAL_SLOT, advance, balances_after,
+                          initial_balances, portfolio)
+from swing.tracker import Ledger, Session, record_session
+
+
+class CorpusTests(unittest.TestCase):
+    def setUp(self):
+        self.balances = initial_balances()
+        self.ranked_on = FRIDAY.isoformat()
+        self.bars = {"AAA": quote(low=94), "BBB": quote("BBB", high=140, low=80, close=103)}
+        self.reserves = [setup(), setup("BBB")]
+
+    def test_legacy_snapshot_and_whole_share_costs(self):
+        pick = replace(plan(), entry=206340, mark=217500)
+        record = asdict(Session(self.ranked_on, [pick], [], 750, 744, 92, ""))
+        del record["balances"]
+        del record["active"][0]["capital"], record["active"][0]["ranked_on"]
+        session = Session.decode(json.dumps(record))
+        self.assertEqual(session.balances, [5_000_000] * 5)
+        self.assertEqual(session.active[0].quantity, 24)
+        self.assertEqual(session.account["cash"], 25_000_000 - 24 * 206340)
+        self.assertEqual(session.account["total"], 267840)
+        self.assertEqual(session.summary()["active"][0]["pnl_inr"], 2678.40)
+
+    def test_reinvest_at_close_on_stop_target_and_deadline(self):
+        for outcome, bar, sold, sessions in [
+            ("Stop", quote(low=94), 9500, 0),
+            ("Target", quote(high=116), 11500, 0),
+            ("Time exit", quote(close=101), 10100, 14),
+        ]:
+            with self.subTest(outcome=outcome):
+                old = plan() if not sessions else replace(plan(), sessions=sessions, entry=10000, mark=10000)
+                active, exits = advance(
+                    MONDAY, [old], dict(self.bars, AAA=bar), [], 5, set(),
+                    reserves=self.reserves, ranked_on=self.ranked_on, balances=self.balances)
+                self.assertEqual((len(active), len(exits)), (1, 1))
+                self.assertEqual((exits[0].outcome, exits[0].mark), (outcome, sold))
+                new = active[0]
+                self.assertEqual((new.setup.symbol, new.fill, new.opened, new.sessions),
+                                 ("BBB", "Close", MONDAY.isoformat(), 0))
+                self.assertEqual((new.entry, new.stop, new.target, new.profit), (10300, 9800, 12800, 0))
+                self.assertEqual(new.quantity, 500 * sold // 10300)
+                self.assertEqual(new.capital, 500 * sold)
+                funds = balances_after(self.balances, exits)
+                realized = 500 * (sold - 10000)
+                portfolio_now = portfolio(active, funds)
+                self.assertEqual(portfolio_now["cash"], 4 * INITIAL_SLOT + new.capital % new.entry)
+                self.assertEqual(portfolio_now["total"], realized)
+                self.assertEqual(portfolio_now["unrealized"], 0)
+                later, closed = advance(
+                    MONDAY + timedelta(days=1), active,
+                    {"BBB": quote("BBB", opened=103, high=105, low=101, close=104, previous=103)},
+                    [], 3, set(), balances=funds)
+                self.assertFalse(closed)
+                account = portfolio(later, funds)
+                self.assertEqual(account["realized"], realized)
+                self.assertEqual(account["value"], CORPUS + realized + new.quantity * 100)
+                self.assertAlmostEqual(account["return_pct"], 100 * account["total"] / CORPUS)
+
+    def test_unverified_reserves_and_new_signals_wait_for_open(self):
+        for rank_day, bar in [
+            (MONDAY.isoformat(), quote("BBB")), (None, quote("BBB")),
+            (self.ranked_on, None), (self.ranked_on, quote("BBB", previous=95)),
+            (self.ranked_on, dict(quote("BBB"), series="BE")),
+            (self.ranked_on, dict(quote("BBB"), isin="CHANGED")),
+            (self.ranked_on, quote("BBB", low=60, close=60)),
+        ]:
+            with self.subTest(day=rank_day, bar=bar):
+                active, _ = advance(MONDAY, [plan()], dict(self.bars, BBB=bar), [setup("NOW")], 3,
+                                    set(), reserves=self.reserves, ranked_on=rank_day)
+                p, = active
+                self.assertEqual((p.setup.symbol, p.slot, p.entry, p.capital), ("NOW", 1, None, 4750000))
+                self.assertFalse(p.quantity)
+                self.assertEqual(portfolio(active, [p.capital] + self.balances[1:])["cash"], 24750000)
+
+    def test_multiple_exits_skip_held_exited_duplicates_and_full_industries(self):
+        picks = [replace(plan(), setup=setup(s, industry), slot=i)
+                 for i, (s, industry) in enumerate([("AAA", "Bank"), ("BBB", "Bank"),
+                                                    ("C", "Tech"), ("D", "Tech"), ("E", "Retail")], 1)]
+        bars = {p.setup.symbol: quote(p.setup.symbol) for p in picks}
+        bars.update(AAA=quote(low=91), BBB=quote("BBB", high=116))
+        reserves = [setup("AAA"), setup("E", "Retail"), setup("F", "Tech"),
+                    setup("G"), setup("G"), setup("H")]
+        bars.update({s: quote(s) for s in "FGH"})
+        active, exits = advance(MONDAY, picks, bars, [], 3, set(),
+                                reserves=reserves, ranked_on=self.ranked_on)
+        self.assertEqual([p.setup.symbol for p in active], ["G", "H", "C", "D", "E"])
+        self.assertEqual([p.capital for p in active[:2]], [4750000, 5750000])
+        self.assertEqual(portfolio(active, balances_after(self.balances, exits))["total"], 500000)
+
+    def test_missing_marks_never_manufacture_cash_or_returns(self):
+        held = replace(plan(), entry=10000, mark=None, sessions=14)
+        self.assertIsNone(portfolio([held], self.balances)["total"])
+        active, exits = advance(MONDAY, [held], {}, [setup("C")], 3, set())
+        funds = balances_after(self.balances, exits)
+        self.assertIsNone(funds[0])
+        self.assertEqual(active[0].slot, 2)
+        result = portfolio(active, funds)
+        self.assertEqual(result["blocked"], [1])
+        self.assertIsNone(result["total"])
+        self.assertEqual(result["cash"], 4 * INITIAL_SLOT)
+
+    def test_one_share_must_be_affordable(self):
+        active, exits = advance(MONDAY, [plan()], {"AAA": quote(opened=50001, high=50001)}, [], 3, set())
+        self.assertEqual(exits[0].outcome, "No entry")
+        self.assertEqual(balances_after(self.balances, exits), self.balances)
+        self.assertFalse(active)
+
+    def test_persist_rankings_and_reinvest_once_on_retry(self):
+        with tempfile.TemporaryDirectory() as root:
+            ledger = Ledger(root)
+            previous = Session(self.ranked_on, [plan()], [], 2, 2, 2, "")
+            ledger.commit(previous, None)
+            ledger.seed_reserves(self.ranked_on, [setup("REMOVED")] + self.reserves)
+            self.assertEqual(ledger.latest(), previous)
+            members = pd.DataFrame({"isin": ["INAAA", "INBBB"]}, index=["AAA", "BBB"])
+            with patch("swing.tracker.rank_setups", return_value=[setup("CCC", "Retail")]):
+                for _ in range(2):
+                    record_session(MONDAY, ledger, previous, Mock(), members, set(),
+                                   pd.DataFrame([quote("REMOVED"), *self.bars.values()]))
+            snapshot = ledger.latest()
+            self.assertEqual(len(ledger.history()), 2)
+            self.assertEqual(snapshot.account["realized"], -250000)
+            self.assertEqual(snapshot.active[0].setup.symbol, "BBB")
+            self.assertEqual(snapshot.active[0].ranked_on, self.ranked_on)
+            self.assertEqual(snapshot.active[0].capital, 4750000)
+            self.assertEqual(snapshot.summary()["portfolio"]["value_inr"], 247500)
+            self.assertEqual(ledger.reserves(snapshot.day), [setup("CCC", "Retail")])

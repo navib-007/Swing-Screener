@@ -10,11 +10,8 @@ from time import sleep
 from pathlib import Path
 from threading import Thread
 from math import floor
-import threading
-from http.server import SimpleHTTPRequestHandler
-from socketserver import TCPServer
 
-st.set_page_config(layout="wide", page_title="Screeni-py", page_icon="📈")
+st.set_page_config(layout="wide", page_title="Screeni-py", page_icon=":material/candlestick_chart:")
 
 os.environ["TERM"] = "xterm"
 
@@ -25,75 +22,21 @@ import logging as _logging
 _logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context").setLevel(_logging.ERROR)
 _logging.getLogger("streamlit.runtime.scriptrunner").setLevel(_logging.ERROR)
 
-# ── Startup splash — shown immediately before heavy imports ───────────────────
-_startup_placeholder = st.empty()
-if not st.session_state.get('_app_loaded'):
-    with _startup_placeholder.container():
-        st.markdown("""
-        <style>
-          /* Hide default Streamlit elements during load */
-          header[data-testid="stHeader"] { visibility: hidden; }
-        </style>
-        """, unsafe_allow_html=True)
-        st.markdown(
-            "<div style='display:flex;flex-direction:column;align-items:center;"
-            "justify-content:center;height:80vh;gap:1.2rem;'>"
-            "<div style='font-size:3.5rem;'>📈</div>"
-            "<div style='font-size:1.6rem;font-weight:700;letter-spacing:0.04em;'>Screeni-py</div>"
-            "<div style='color:#888;font-size:0.95rem;'>Loading, please wait…</div>"
-            "</div>",
-            unsafe_allow_html=True,
-        )
+# The saved swing dashboard works independently of Classic Screen's NSE connection.
+from ui.swing import render
+
+page = st.query_params.get("view", "weekly")
+if page not in ("weekly", "classic", "ai", "config", "size", "about"):
+    page = "weekly"
+render(page)
+if page == "weekly":
+    st.stop()
 
 import pandas as pd
 import classes.ConfigManager as ConfigManager
-import classes.Utility as Utility
-import classes.Fetcher as Fetcher
 import classes.BrowserConfigStore as BrowserConfigStore
-from screenipy import main as screenipy_main
-from classes.OtaUpdater import OTAUpdater
 from classes.Changelog import VERSION
 
-# ── Global CSS (dark theme base + app overrides) ──────────────────────────────
-st.markdown("""
-<style>
-  /* Enough top padding to clear Streamlit's fixed toolbar (~3.75rem) */
-  .block-container { padding-top: 3rem; padding-bottom: 5rem; }
-
-  /* Uniform tall buttons */
-  .stButton>button, .stDownloadButton>button { height: 56px; }
-
-  /* Table header alignment */
-  th { text-align: left !important; }
-
-  /* Tab font weight */
-  button[data-baseweb="tab"] { font-weight: 600; }
-
-  /* Section headers in Configure tab */
-  .section-header {
-    font-size: 1rem;
-    font-weight: 700;
-    color: #888;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    margin-top: 1.2rem;
-    margin-bottom: 0.2rem;
-  }
-
-  /* ── Dark theme overrides ──────────────────────────────────────────────── */
-  .stApp { background-color: #0e1117; }
-  html, body, #root { background-color: #0e1117; }
-  .stDataFrame, [data-testid="stDataFrame"] { background-color: #1a1d24; }
-  .stTextInput>div>div>input, .stSelectbox>div>div>select {
-    background-color: #1a1d24; color: #fafafa;
-  }
-  textarea { background-color: #1a1d24 !important; color: #fafafa !important; }
-  .stAlert { background-color: #1a1d24; }
-  [data-testid="stExpanderToggleIcon"] { color: #fafafa; }
-  div[data-testid="stMetricValue"] { color: #fafafa; }
-  div[data-testid="stMetricLabel"] { color: #888; }
-</style>
-""", unsafe_allow_html=True)
 
 # ── Proxy ─────────────────────────────────────────────────────────────────────
 try:
@@ -101,36 +44,11 @@ try:
 except KeyError:
     proxyServer = ""
 
-# ── Static file server (js/css for TableFilter) ───────────────────────────────
-def start_static_file_server():
-    class ThreadedHTTPServer(TCPServer):
-        allow_reuse_address = True
-
-    server = ThreadedHTTPServer(("0.0.0.0", 8000), SimpleHTTPRequestHandler)
-
-    def serve():
-        with server:
-            server.serve_forever()
-
-    threading.Thread(target=serve, daemon=True).start()
-    return server
-
-try:
-    staticFileServer = start_static_file_server()
-except OSError as e:
-    if e.errno not in (98, 10048):   # already in use on Linux / Windows
-        raise
-
 # ── Update check (cached 1 h) ─────────────────────────────────────────────────
 @st.cache_data(ttl='1h', show_spinner=False)
 def check_updates():
+    from classes.OtaUpdater import OTAUpdater
     return OTAUpdater.checkForUpdate(proxyServer, VERSION)
-
-isDevVersion, guiUpdateMessage = check_updates()
-
-# All slow work done — clear the splash and mark loaded
-st.session_state['_app_loaded'] = True
-_startup_placeholder.empty()
 
 execute_inputs = []
 
@@ -180,15 +98,15 @@ def show_df_as_result_table():
 
         # ── Header row ──────────────────────────────────────────────────────
         ac, cc, bc = st.columns([6, 1, 1])
-        ac.markdown(f'#### 🔍 Found **{len(df)}** Results')
+        ac.markdown(f'#### {len(df)} screening results')
 
-        if cc.button('🗑️ Clear Cache', width='stretch', key=random.randint(1, 999_999_999)):
+        if cc.button('Clear cache', icon=':material/delete_outline:', width='stretch', key=random.randint(1, 999_999_999)):
             for p in Path.cwd().glob('stock_data_*.pkl'):
                 p.unlink(missing_ok=True)
             st.toast('Stock cache deleted!', icon='🗑️')
 
         bc.download_button(
-            label='⬇️ Export CSV',
+            label='Export CSV', icon=':material/download:',
             data=df.to_csv().encode('utf-8'),
             file_name=f'screenipy_{datetime.datetime.now().strftime("%H%M%S_%d%m%Y")}.csv',
             mime='text/csv',
@@ -203,6 +121,7 @@ def show_df_as_result_table():
                 df[tv_col] = [f"https://in.tradingview.com/chart?symbol=NSE%3A{t}" for t in df.index]
             elif ticker_opt == '16':
                 try:
+                    import classes.Fetcher as Fetcher
                     fetcher = Fetcher.tools(configManager=ConfigManager.tools())
                     url_map = {v: k.replace('^', '').replace('.NS', '')
                                for k, v in fetcher.getAllNiftyIndices().items()}
@@ -348,6 +267,10 @@ def _save_llm_config_to_yaml():
 
 # ── Screener start ─────────────────────────────────────────────────────────────
 def on_start_button_click():
+    import classes.Utility as Utility
+    with st.spinner('Connecting to NSE…'):
+        from screenipy import main as screenipy_main
+        isDevVersion, _ = check_updates()
     if isDevVersion is not None:
         st.info(f'Debug inputs: {execute_inputs}')
 
@@ -469,36 +392,10 @@ def get_extra_inputs(tickerOption, executeOption, c_index=None, c_criteria=None)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# PAGE HEADER
-# ══════════════════════════════════════════════════════════════════════════════
-col_title, col_badge = st.columns([13, 1])
-col_title.title('📈 Screeni-py')
-
-if guiUpdateMessage == "":
-    col_title.caption('Open-source NSE stock screener — find breakouts, just in time.')
-elif isDevVersion:
-    col_title.warning(guiUpdateMessage, icon='⚠️')
-else:
-    col_title.success(guiUpdateMessage, icon='✅')
-
-col_badge.image(
-    "https://user-images.githubusercontent.com/6128978/217814499-7934edf6-fcc3-46d7-887e-7757c94e1632.png",
-    width=72,
-)
-
-# ══════════════════════════════════════════════════════════════════════════════
-# TABS  (removed: Search Similar Stocks, Nifty-50 Gap Prediction)
-# ══════════════════════════════════════════════════════════════════════════════
-tab_screen, tab_ai, tab_config, tab_psc, tab_about = st.tabs([
-    '📊 Classic Screen',
-    '🤖 AI Native',
-    '⚙️ Configuration',
-    '💸 Position Size Calculator',
-    'ℹ️ About',
-])
-
-# ── Classic Screen ─────────────────────────────────────────────────────────────
-with tab_screen:
+# Open only the selected tool. The dashboard and navigation stay independent
+# of the legacy scanner, its update checks and its optional AI providers.
+if page == "classic":
+    st.header("Classic screen")
     list_index = [
         'All Stocks (Default)',
         '0 > By Stock Names (NSE Stock Code)',
@@ -533,7 +430,7 @@ with tab_screen:
     configManager = ConfigManager.tools()
     configManager.getConfig(parser=ConfigManager.parser)
 
-    c_index, c_datepick, c_criteria, c_btn = st.columns((2, 1, 4, 1))
+    c_index, c_datepick, c_criteria, c_btn = st.columns((2, 1, 4, 1), vertical_alignment='bottom')
 
     tickerOption = c_index.selectbox('Index', options=list_index).split(' ')
     tickerOption = str(12 if '>' not in tickerOption else int(tickerOption[0]) if tickerOption[0].isnumeric() else str(tickerOption[0]))
@@ -543,7 +440,7 @@ with tab_screen:
 
     executeOption = str(c_criteria.selectbox('Screening Criteria', options=list_criteria).split(' ')[0])
 
-    start_button = c_btn.button('▶ Start', type='primary', key='start_button', width='stretch')
+    start_button = c_btn.button('Start', icon=':material/play_arrow:', type='primary', key='start_button', width='stretch')
 
     get_extra_inputs(tickerOption=tickerOption, executeOption=executeOption, c_index=c_index, c_criteria=c_criteria)
 
@@ -558,7 +455,7 @@ with tab_screen:
         show_df_as_result_table()
 
 # ── AI Native ──────────────────────────────────────────────────────────────────
-with tab_ai:
+if page == "ai":
     try:
         import sys as _sys
         _src = os.path.dirname(os.path.abspath(__file__))
@@ -571,7 +468,7 @@ with tab_ai:
         st.info('Ensure `openai-agents` and `pyyaml` are installed.')
 
 # ── Configuration ──────────────────────────────────────────────────────────────
-with tab_config:
+if page == "config":
     configManager = ConfigManager.tools()
     configManager.getConfig(parser=ConfigManager.parser)
 
@@ -579,7 +476,7 @@ with tab_config:
     _sc = BrowserConfigStore.load_screening_config(configManager)
 
     hdr_col, exp_col = st.columns([10, 2])
-    hdr_col.markdown('## ⚙️ Configuration')
+    hdr_col.header('Configuration')
     exp_col.download_button(
         label='Export Config',
         data=Path('screenipy.ini').read_text(),
@@ -829,12 +726,12 @@ with tab_config:
             st.success('All browser settings cleared. Reload the page to apply defaults.')
 
 # ── Position Size Calculator ───────────────────────────────────────────────────
-with tab_psc:
+if page == "size":
     left_col, result_col = st.columns([1, 1])
 
     with left_col:
-        st.markdown('## 💸 Position Size Calculator')
-        st.caption('Calculate the right quantity to risk a fixed percentage of your capital.')
+        st.markdown('## Position size calculator')
+        st.caption('Size a position using a fixed percentage of your capital.')
         st.divider()
 
         capital = st.number_input('Capital Size (₹)', min_value=0, value=100000,
@@ -860,7 +757,7 @@ with tab_psc:
         price = p1.number_input('Entry Price (₹)', min_value=0.0)
         pct_sl = p2.number_input('Stoploss (%)', min_value=0.0, max_value=100.0, value=5.0)
 
-        calc_btn = st.button('📐 Calculate Quantity', type='primary', width='stretch')
+        calc_btn = st.button('Calculate quantity', icon=':material/calculate:', type='primary', width='stretch')
 
     with result_col:
         st.markdown('## Result')
@@ -879,10 +776,12 @@ with tab_psc:
             result_col.info('Fill in the fields on the left and click **Calculate Quantity**.')
 
 # ── About ──────────────────────────────────────────────────────────────────────
-with tab_about:
+if page == "about":
     from classes.Changelog import VERSION, changelog
 
-    st.markdown(f'## ℹ️ About Screeni-py v{VERSION}')
+    st.header(f"About Screeni-py v{VERSION}")
+    st.link_button("Release notes", "https://github.com/pranjal-joshi/Screeni-py/releases",
+                   icon=":material/open_in_new:")
     st.divider()
 
     info_col, video_col = st.columns([2, 1])

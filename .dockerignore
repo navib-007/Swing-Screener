@@ -12,3 +12,4 @@ test
 Dockerfile
 Makefile
 *.code-workspace
+**/.swing

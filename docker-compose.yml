@@ -21,6 +21,7 @@ services:
       - PYTHONUNBUFFERED=1
       - SCREENIPY_DOCKER=TRUE
       - SCREENIPY_GUI=TRUE
+      - SCREENIPY_SWING_DIR=/opt/program/data/swing
     volumes:
       # Mount for persistent config/data
       - screenipy_config:/opt/program/config
