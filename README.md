@@ -1,3 +1,35 @@
+# Weekly swing picks
+
+Track up to five Nifty Total Market stocks with ₹2,50,000 in paper trades. No real orders are placed.
+
+## Run locally
+
+Install [Git](https://git-scm.com/downloads) and [Docker Desktop](https://www.docker.com/products/docker-desktop/). Start Docker Desktop, then run the following in a terminal.
+
+```sh
+git clone --branch feature/weekly-swing-picks https://github.com/navib-007/Swing-Screener.git
+cd Swing-Screener
+docker compose up -d --build
+docker compose exec screenipy python -m swing.tracker
+```
+
+The first scan downloads NSE history and can take several minutes. Then open **[localhost:8501](http://localhost:8501)**. “Next open” means the entry price is pending.
+
+## Use the dashboard
+
+- **Update prices** checks the latest available NSE close.
+- **Run weekly scan** ranks new candidates and keeps active picks.
+- **Select a stock** to see why it qualified, its entry, stop-loss, target and deadline.
+- **Portfolio breakdown** shows cash, realized P/L and open P/L.
+- **Daily history** lets you review and export results by week.
+- **Risk settings** lets you choose 1:3, 1:5 or 1:10 for future picks.
+
+Leave the app running for **6 PM IST weekday updates**. After a stop, target or three-week exit, the tracker reinvests at that day’s close if a previously ranked stock qualifies. Otherwise, the next qualifying pick waits for the next open.
+
+Use `docker compose stop` to pause. Run `docker compose start` and reopen the dashboard to resume. Docker keeps your history in a volume.
+
+---
+
 | |
 | :-: |
 | ![Screeni-py](https://user-images.githubusercontent.com/6128978/217816268-74c40180-fc47-434d-938b-3639898ee3e0.png) |
