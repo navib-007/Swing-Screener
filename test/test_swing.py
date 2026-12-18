@@ -6,15 +6,16 @@ import unittest
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pandas as pd
+import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from swing.engine import Pick, Setup, advance, cutoff, evaluate, rank_setups
-from swing.market import MarketError, read_bars
+from swing.market import CALENDAR_URL, UPSTOX_CALENDAR_URL, MarketError, get_holidays, read_bars
 from swing.tracker import IST, Ledger, Session, last_due, refresh
 
 
@@ -34,6 +35,49 @@ def quote(symbol="AAA", opened=100, high=101, low=99, close=100, previous=100):
 
 def plan(reward=3):
     return Pick(setup(), 1, FRIDAY.isoformat(), "2026-05-01", reward)
+
+
+class CalendarTests(unittest.TestCase):
+    def setUp(self):
+        clock = patch("swing.market.datetime", wraps=datetime)
+        self.clock = clock.start()
+        self.addCleanup(clock.stop)
+        self.clock.now.return_value = datetime(2026, 12, 18, tzinfo=IST)
+
+    @patch("swing.market.requests.get")
+    def test_timeout_uses_only_nse_trading_closures(self, get):
+        response = Mock()
+        days = ["2026-01-26", "2026-04-14", "2026-09-14", "2026-12-25"]
+        records = [dict(date=d, holiday_type="TRADING_HOLIDAY", closed_exchanges=["NSE"])
+                   for d in days]
+        records += [
+            dict(date="2026-04-01", holiday_type="SETTLEMENT_HOLIDAY", closed_exchanges=["NSE"]),
+            dict(date="2026-11-08", holiday_type="SPECIAL_TIMING", closed_exchanges=[]),
+            dict(date="2026-12-01", holiday_type="TRADING_HOLIDAY", closed_exchanges=["BSE"]),
+        ]
+        response.json.return_value = {"status": "success", "data": records}
+        get.side_effect = [requests.Timeout(), response]
+        self.assertEqual(get_holidays(), set(map(date.fromisoformat, days)))
+        self.assertEqual([c.args[0] for c in get.call_args_list], [CALENDAR_URL, UPSTOX_CALENDAR_URL])
+
+    @patch("swing.market.requests.get")
+    def test_native_calendar_takes_priority(self, get):
+        days = ["26-Jan-2026", "14-Apr-2026", "14-Sep-2026", "25-Dec-2026"]
+        get.return_value.json.return_value = {"CM": [{"tradingDate": d} for d in days]}
+        self.assertIn(date(2026, 12, 25), get_holidays())
+        get.assert_called_once()
+
+    @patch("swing.market.requests.get")
+    def test_saved_calendar_expires_and_stale_responses_are_rejected(self, get):
+        get.return_value.json.return_value = {"CM": [], "status": "success", "data": []}
+        saved = get_holidays()
+        self.assertEqual(len(saved), 20)
+        self.assertEqual(cutoff(date(2026, 12, 4), saved), date(2026, 12, 24))
+        self.clock.now.return_value = datetime(2027, 1, 4, tzinfo=IST)
+        get.return_value.json.return_value["CM"] = [
+            {"tradingDate": d.strftime("%d-%b-%Y")} for d in saved]
+        with self.assertRaisesRegex(MarketError, "2027"):
+            get_holidays()
 
 
 class TradingRules(unittest.TestCase):

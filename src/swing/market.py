@@ -1,21 +1,32 @@
-"""Official NSE end-of-day inputs for the swing tracker."""
+"""NSE end-of-day prices, index members and trading holidays."""
 
-import json
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import BadZipFile, ZipFile
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-INDEX_URL = "https://nsearchives.nseindia.com/content/indices/ind_niftytotalmarket_list.csv"
-CALENDAR_URL = "https://www.nseindia.com/api/holiday-master?type=trading"
-ARCHIVE_URL = "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{:%Y%m%d}_F_0000.csv.zip"
+INDEX_URL = "https://archives.nseindia.com/content/indices/ind_niftytotalmarket_list.csv"
+CALENDAR_URL = "https://www.nseindia.in/api/holiday-master?type=trading"
+UPSTOX_CALENDAR_URL = "https://api.upstox.com/v2/market/holidays"
+ARCHIVE_URL = "https://archives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{:%Y%m%d}_F_0000.csv.zip"
+logger = logging.getLogger(__name__)
+# NSE holiday-master CM segment, retrieved 18 Dec 2026. Also covers catch-up
+# across New Year, when the online feeds switch to the new calendar.
+NSE_2026 = frozenset(date.fromisoformat(day) for day in (
+    "2026-01-15", "2026-01-26", "2026-02-15", "2026-03-03", "2026-03-21",
+    "2026-03-26", "2026-03-31", "2026-04-03", "2026-04-14", "2026-05-01",
+    "2026-05-28", "2026-06-26", "2026-08-15", "2026-09-14", "2026-10-02",
+    "2026-10-20", "2026-11-08", "2026-11-10", "2026-11-24", "2026-12-25",
+))
 HISTORY_DAYS = 320
 FIELDS = {
     "TradDt": "date", "TckrSymb": "symbol", "SctySrs": "series", "ISIN": "isin",
@@ -56,12 +67,42 @@ def get_members():
     return members
 
 
+def _calendar_dates(url):
+    # A single short request per source keeps a blocked host from delaying the scan.
+    response = requests.get(url, timeout=(4, 7))
+    response.raise_for_status()
+    payload = response.json()
+    if url == CALENDAR_URL:
+        return {datetime.strptime(row["tradingDate"], "%d-%b-%Y").date()
+                for row in payload["CM"]}
+    if payload["status"] != "success":
+        raise ValueError("Upstox holiday feed unavailable")
+    return {date.fromisoformat(row["date"]) for row in payload["data"]
+            if row["holiday_type"] == "TRADING_HOLIDAY" and "NSE" in row["closed_exchanges"]}
+
+
 def get_holidays():
-    try:
-        entries = json.loads(download(CALENDAR_URL))["CM"]
-        return {datetime.strptime(row["tradingDate"], "%d-%b-%Y").date() for row in entries}
-    except (KeyError, ValueError, TypeError) as exc:
-        raise MarketError("The NSE trading calendar could not be read.") from exc
+    year = datetime.now(ZoneInfo("Asia/Kolkata")).year
+    for source, url in (("NSE", CALENDAR_URL), ("Upstox", UPSTOX_CALENDAR_URL)):
+        try:
+            dates = _calendar_dates(url)
+            # Both endpoints publish an annual list. A partial or stale list
+            # could turn a market holiday into a missing-price error.
+            quarters = {(day.month - 1) // 3 for day in dates if day.year == year}
+            if len(quarters) != 4:
+                raise ValueError("Incomplete trading calendar")
+        except (requests.RequestException, KeyError, ValueError, TypeError) as exc:
+            logger.warning("%s trading calendar unavailable (%s)", source, type(exc).__name__)
+            continue
+        if source == "Upstox":
+            logger.warning("Using Upstox NSE trading holidays for %s", year)
+        if year == 2027 and not any(day.year == 2026 for day in dates):
+            dates.update(NSE_2026)
+        return dates
+    if year == 2026:
+        logger.warning("Using the saved 2026 NSE trading calendar")
+        return set(NSE_2026)
+    raise MarketError(f"No verified NSE trading calendar available for {year}. Retry later.")
 
 
 def read_bars(payload, day):
