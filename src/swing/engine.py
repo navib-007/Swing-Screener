@@ -240,21 +240,23 @@ def balances_after(balances, exits):
     for pick in exits:
         if pick.entry is not None:
             # Never recycle proceeds from an unpriced sale.
-            result[pick.slot - 1] = pick.capital + pick.profit if pick.profit is not None else None
+            slot = pick.slot - 1
+            result[slot] = result[slot] + pick.profit if pick.profit is not None else None
     return result
 
 
-def portfolio(active, balances):
-    """Reconcile current holdings to the original corpus in integer paise."""
+def portfolio(active, balances, corpus=None, reserve=0):
+    """Reconcile current holdings to contributed capital in integer paise."""
+    corpus = CORPUS if corpus is None else corpus
     invested = sum(p.cost for p in active)
     priced = all(p.profit is not None for p in active if p.entry is not None)
     unrealized = sum(p.profit or 0 for p in active) if priced else None
-    cash = sum(v for v in balances if v is not None) - invested
-    realized = sum(balances) - CORPUS if None not in balances else None
+    cash = sum(v for v in balances if v is not None) - invested + reserve
+    realized = sum(balances) + reserve - corpus if None not in balances else None
     total = realized + unrealized if None not in (realized, unrealized) else None
-    return dict(corpus=CORPUS, invested=invested, cash=cash, realized=realized,
-                unrealized=unrealized, total=total, value=CORPUS + total if total is not None else None,
-                return_pct=100 * total / CORPUS if total is not None else None,
+    return dict(corpus=corpus, reserve=reserve, invested=invested, cash=cash, realized=realized,
+                unrealized=unrealized, total=total, value=corpus + total if total is not None else None,
+                return_pct=100 * total / corpus if total is not None else None,
                 blocked=[i for i, v in enumerate(balances, 1) if v is None])
 
 

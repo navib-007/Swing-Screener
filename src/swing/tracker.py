@@ -1,5 +1,6 @@
 """Persistent weekday tracker. From src, run `python -m swing.tracker` to refresh."""
 
+import argparse
 import json
 import logging
 import os
@@ -10,12 +11,13 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from .engine import (MULTIPLES, Pick, Setup, advance, balances_after, initial_balances,
+from .engine import (CORPUS, MULTIPLES, SLOTS, Pick, Setup, advance, balances_after, initial_balances,
                      portfolio, rank_setups)
 from .market import MarketError, NSEMarket, get_holidays, get_members
 
 IST = ZoneInfo("Asia/Kolkata")
 UPDATE_HOUR = 18
+FUNDED_CORPUS = 500_000 * 100
 DATA_DIR = Path(os.getenv("SCREENIPY_SWING_DIR", Path(__file__).resolve().parents[1] / ".swing"))
 logger = logging.getLogger(__name__)
 
@@ -32,9 +34,12 @@ class Session:
     # Legacy snapshots start with the original allocation in each slot.
     balances: list[int | None] = field(default_factory=initial_balances)
 
+    corpus: int = CORPUS
+    reserve: int = 0
+
     @property
     def account(self):
-        return portfolio(self.active, self.balances)
+        return portfolio(self.active, self.balances, self.corpus, self.reserve)
 
     @classmethod
     def decode(cls, payload):
@@ -81,6 +86,9 @@ class Ledger:
                 CREATE TABLE IF NOT EXISTS preferences(
                     effective TEXT PRIMARY KEY, multiple INTEGER CHECK(multiple IN (3,5,10))
                 );
+                CREATE TABLE IF NOT EXISTS capital_contribution(
+                    id INTEGER PRIMARY KEY CHECK(id=1), effective TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS checks(
                     id INTEGER PRIMARY KEY CHECK(id=1), checked TEXT, message TEXT
                 );
@@ -88,6 +96,26 @@ class Ledger:
 
     def connect(self):
         return sqlite3.connect(self.path, timeout=30)
+
+    def schedule_contribution(self, now=None):
+        """Schedule the contribution once without editing existing sessions."""
+        tomorrow = (now or datetime.now(IST)).astimezone(IST).date() + timedelta(days=1)
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            latest, = db.execute("SELECT MAX(day) FROM sessions").fetchone()
+            if latest:
+                tomorrow = max(tomorrow, date.fromisoformat(latest) + timedelta(days=1))
+            db.execute("INSERT OR IGNORE INTO capital_contribution VALUES (1, ?)", (tomorrow.isoformat(),))
+            return db.execute("SELECT effective FROM capital_contribution WHERE id=1").fetchone()[0]
+
+    @staticmethod
+    def _corpus_on(db, day):
+        effective = db.execute("SELECT effective FROM capital_contribution WHERE id=1").fetchone()
+        return FUNDED_CORPUS if effective and day >= effective[0] else CORPUS
+
+    def corpus_on(self, day):
+        with closing(self.connect()) as db:
+            return self._corpus_on(db, day)
 
     def history(self):
         with closing(self.connect()) as db:
@@ -152,6 +180,8 @@ class Ledger:
                 return Session.decode(row[1])
             if latest != (previous.day if previous else None) or (latest and latest > session.day):
                 raise MarketError("The tracker was updated concurrently. Refresh again.")
+            if session.corpus != self._corpus_on(db, session.day):
+                raise MarketError("The capital contribution changed during the update. Refresh again.")
             db.execute("INSERT INTO sessions VALUES (?, ?)", (session.day, payload))
             if ranked is not None:
                 self._store_reserves(db, session.day, ranked)
@@ -186,15 +216,27 @@ def record_session(day, ledger, previous, market, members, holidays, bars):
     history = market.history(day, members.index, holidays)
     ranked = rank_setups(history, members)
     reward = ledger.multiple(datetime.combine(day, time(UPDATE_HOUR), IST))
+    corpus = ledger.corpus_on(day.isoformat())
     balances = previous.balances if previous else initial_balances()
+    previous_corpus = previous.corpus if previous else CORPUS
+    reserve = previous.reserve if previous else 0
+    if corpus != previous_corpus:
+        top_up = (corpus - previous_corpus) // SLOTS
+        reserve += top_up * balances.count(None)
+        balances = [balance + top_up if balance is not None else None for balance in balances]
     # Prevent a former index constituent from entering as a new holding.
     reserves = [s for s in ledger.reserves(previous.day)
                 if s.symbol in members.index and s.isin == members.at[s.symbol, "isin"]] if previous else []
     active, exits = advance(day, previous.active if previous else [], current, ranked,
                             reward, holidays, reserves=reserves, balances=balances,
                             ranked_on=previous.day if previous else None)
+    if corpus == FUNDED_CORPUS:
+        # A missing exit price leaves proceeds unknown, but spare cash is known.
+        reserve += sum(balances[p.slot - 1] - p.cost for p in exits
+                       if p.entry is not None and p.profit is None)
     session = Session(day.isoformat(), active, exits, len(members), quoted, len(ranked),
-                      datetime.now(IST).isoformat(timespec="seconds"), balances_after(balances, exits))
+                      datetime.now(IST).isoformat(timespec="seconds"),
+                      balances_after(balances, exits), corpus=corpus, reserve=reserve)
     return ledger.commit(session, previous, ranked)
 
 
@@ -239,7 +281,16 @@ def scheduled_update():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fund-500k", action="store_true",
+                        help="Schedule the one-time contribution to reach ₹5 lakh")
+    args = parser.parse_args()
+    ledger = Ledger()
     try:
-        print(json.dumps(refresh(Ledger()).summary(), indent=2))
+        if args.fund_500k:
+            effective = ledger.schedule_contribution()
+            print(f"₹2,50,000 contribution scheduled for the first completed NSE session on or after {effective} (IST).")
+        else:
+            print(json.dumps(refresh(ledger).summary(), indent=2))
     except MarketError as error:
         raise SystemExit(str(error)) from error

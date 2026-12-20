@@ -151,7 +151,7 @@ function allocation(data) {
   const line=(label,n,isPL=false)=>`<div><span>${label}</span><b class="${isPL?tone(n):''}">${isPL?profit(n):money(n)}</b></div>`;
   return `<h2>Portfolio breakdown</h2><p>Paper trading · ${date(data.day,true)} · Gross returns before costs and taxes</p>
     <div class="account-lines">
-      ${line('Starting corpus',a.corpus)}${line('Realized P/L',a.realized,true)}${line('Open P/L',a.unrealized,true)}
+      ${line('Contributed capital',a.corpus)}${line('Realized P/L',a.realized,true)}${line('Open P/L',a.unrealized,true)}
       ${line('Overall P/L',a.total,true)}${line('Portfolio value',a.value)}
     </div>
     <h2>Capital by slot</h2>
@@ -160,8 +160,8 @@ function allocation(data) {
         const p=data.active.find(v=>v.slot===i+1), cost=p?.cost??0;
         return `<tr><td>${i+1} · ${p?esc(p.symbol):balance==null?'Unpriced':'Vacant'}${p&&!p.entry?'<small>Pending</small>':''}</td>
           <td>${p?.quantity??0}</td><td>${money(cost)}</td><td>${money(balance==null?null:balance-cost)}</td></tr>`;
-      }).join('')}<tr><td><b>Total</b></td><td></td><td><b>${money(a.invested)}</b></td><td><b>${money(a.cash)}</b></td></tr></tbody></table></div>
-    <p>Each slot starts with ₹${(a.corpus/100/data.slots).toLocaleString('en-IN')}. A replacement uses the exit proceeds and leftover cash in its slot to buy whole shares. Cash includes amounts awaiting entry.</p>
+      }).join('')}${a.reserve?'<tr><td>Cash held for unpriced slots</td><td></td><td></td><td>'+money(a.reserve)+'</td></tr>':''}<tr><td><b>Total</b></td><td></td><td><b>${money(a.invested)}</b></td><td><b>${money(a.cash)}</b></td></tr></tbody></table></div>
+    <p>Contributed capital per slot is ₹${(a.corpus/100/data.slots).toLocaleString('en-IN')}. A replacement uses the exit proceeds and leftover cash in its slot to buy whole shares. Cash includes amounts awaiting entry.</p>
     <button class="btn" data-act="account-csv">${icon('download',16)} Export daily totals</button>`;
 }
 
@@ -225,7 +225,7 @@ function strategy(data) {
     <details><summary>Daily checks and replacements</summary>
     <p>The 6 PM IST weekday update uses NSE daily highs and lows. A gap beyond a level fills at the opening price. When a bar touches both levels after opening between them, the stop counts first.</p>
     <p>Positions expire after 15 sessions or 21 calendar days from selection, whichever comes first. Surviving positions carry into the next week. Exited stocks cannot re-enter on the same day.</p>
-    <p>The ₹${(data.account.corpus/100).toLocaleString('en-IN')} paper portfolio starts with ₹${(data.account.corpus/100/data.slots).toLocaleString('en-IN')} per slot. After a stop, target or time exit, the tracker uses the proceeds and spare cash in that slot to buy whole shares of the highest-ranked eligible standby stock from the previous session.</p>
+    <p>Contributed capital is ₹${(data.account.corpus/100/data.slots).toLocaleString('en-IN')} per slot. After a stop, target or time exit, the tracker uses the proceeds and spare cash in that slot to buy whole shares of the highest-ranked eligible standby stock from the previous session.</p>
     <p>The simulation assumes immediate access to proceeds and a fill at the NSE close. This also applies to time exits at the close. The replacement’s first stop and target checks are on the next session. Actual closing fills are not guaranteed.</p>
     <p>If no standby qualifies, the latest eligible signal waits for the next open. Without a valid signal, cash remains available for the next check. An unpriced sale blocks reinvestment in that slot until reviewed.</p></details>
     ${study?`<details><summary>Historical test · ${study.sessions} sessions</summary>
@@ -298,7 +298,7 @@ function exportCSV(rows, filename) {
 const rupees=n=>n==null?null:n/100;
 function exportAccounts(data) {
   exportCSV(Object.entries(data.accounts).sort(([a],[b])=>a.localeCompare(b)).map(([day,a])=>({
-    Date:day,'Starting corpus ₹':rupees(a.corpus),'Cost ₹':rupees(a.invested),'Cash ₹':rupees(a.cash),
+    Date:day,'Contributed capital ₹':rupees(a.corpus),'Cost ₹':rupees(a.invested),'Cash ₹':rupees(a.cash),
     'Realized P/L ₹':rupees(a.realized),'Open P/L ₹':rupees(a.unrealized),'Overall P/L ₹':rupees(a.total),
     'Portfolio value ₹':rupees(a.value),'Return %':a.return_pct==null?null:+a.return_pct.toFixed(4),
     'Unpriced slots':a.blocked.join(', ')

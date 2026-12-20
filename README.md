@@ -1,6 +1,6 @@
 # Weekly swing picks
 
-Track up to five Nifty Total Market stocks with ₹2,50,000 in paper trades. No real orders are placed.
+Track up to five Nifty Total Market stocks with ₹2,50,000 in paper trades and an optional increase to ₹5,00,000. No real orders are placed.
 
 ## Run locally
 
@@ -27,6 +27,28 @@ The first scan downloads NSE history and can take several minutes. Then open **[
 Leave the app running for **6 PM IST weekday updates**. After a stop, target or three-week exit, the tracker reinvests at that day’s close if a previously ranked stock qualifies. Otherwise, the next qualifying pick waits for the next open.
 
 Use `docker compose stop` to pause. Run `docker compose start` and reopen the dashboard to resume. Docker keeps your history in a volume.
+
+## Increase the Oracle paper corpus to ₹5 lakh
+
+Run these commands on the Oracle VM. The backup captures the current ledger before the change. The build prepares the updated image for future container creation. The three file copies update the existing container before it restarts.
+
+```sh
+(
+  set -e
+  cd ~/Swing-Screener
+  git pull --ff-only origin feature/weekly-swing-picks
+  sudo systemctl start swing-backup.service
+  sudo docker build -t swing-screener .
+  sudo docker stop swing-screener
+  sudo docker cp src/swing/engine.py swing-screener:/opt/program/src/swing/engine.py
+  sudo docker cp src/swing/tracker.py swing-screener:/opt/program/src/swing/tracker.py
+  sudo docker cp src/ui/dashboard/dashboard.js swing-screener:/opt/program/src/ui/dashboard/dashboard.js
+  sudo docker start swing-screener
+  sudo docker exec swing-screener python -m swing.tracker --fund-500k
+)
+```
+
+The tracker adds ₹50,000 per slot on the first completed NSE session from the next calendar day in IST. Repeat runs of the funding command show the original date. The contribution adds cash and keeps the shares and trade rules of existing plans. New plans use the funded slot balance, including realized gains or losses. Historical snapshots keep the corpus and P/L recorded on those dates.
 
 ## Private Telegram reports on Oracle (optional)
 

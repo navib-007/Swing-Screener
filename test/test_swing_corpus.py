@@ -3,8 +3,9 @@
 import json
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import asdict, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -12,7 +13,7 @@ import pandas as pd
 from test_swing import FRIDAY, MONDAY, plan, quote, setup
 from swing.engine import (CORPUS, INITIAL_SLOT, advance, balances_after,
                           initial_balances, portfolio)
-from swing.tracker import Ledger, Session, record_session
+from swing.tracker import FUNDED_CORPUS, IST, Ledger, Session, record_session
 
 
 class CorpusTests(unittest.TestCase):
@@ -33,6 +34,41 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(session.account["cash"], 25_000_000 - 24 * 206340)
         self.assertEqual(session.account["total"], 267840)
         self.assertEqual(session.summary()["active"][0]["pnl_inr"], 2678.40)
+
+    def test_contribution_keeps_history_and_funds_replacement(self):
+        with tempfile.TemporaryDirectory() as root:
+            ledger = Ledger(root)
+            held = replace(plan(), entry=10000, mark=10000, opened=self.ranked_on)
+            before = ledger.commit(Session(self.ranked_on, [held], [], 2, 2, 2, ""), None)
+            with closing(ledger.connect()) as db:
+                original, = db.execute("SELECT payload FROM sessions").fetchone()
+            now = datetime.combine(FRIDAY, datetime.min.time(), IST)
+            effective = ledger.schedule_contribution(now)
+            self.assertEqual(effective, (FRIDAY + timedelta(days=1)).isoformat())
+            self.assertEqual(ledger.schedule_contribution(now + timedelta(days=5)), effective)
+            members = pd.DataFrame({"isin": ["INAAA", "INBBB"]}, index=["AAA", "BBB"])
+            with patch("swing.tracker.rank_setups", return_value=[]):
+                funded = record_session(MONDAY, ledger, before, Mock(), members, set(),
+                                        pd.DataFrame([quote(), quote("BBB")]))
+                self.assertEqual(funded.active, [replace(held, sessions=1)])
+                self.assertEqual(funded.account["total"], 0)
+                self.assertEqual(funded.account["cash"] - before.account["cash"], FUNDED_CORPUS - CORPUS)
+                with closing(ledger.connect()) as db, db:
+                    db.execute("UPDATE reserves SET payload=? WHERE day=?",
+                               (json.dumps([asdict(setup("BBB"))]), funded.day))
+                tuesday = MONDAY + timedelta(days=1)
+                bars = pd.DataFrame(list(self.bars.values()))
+                replaced = record_session(tuesday, ledger, funded, Mock(), members, set(), bars)
+                self.assertEqual(record_session(tuesday, ledger, funded, Mock(), members, set(), bars),
+                                 replaced)
+            self.assertEqual(replaced.active[0].capital, 9_750_000)
+            self.assertEqual(replaced.active[0].fill, "Close")
+            self.assertEqual(replaced.account["realized"], -250_000)
+            self.assertEqual(replaced.account["value"], FUNDED_CORPUS - 250_000)
+            self.assertEqual(ledger.history()[-1].account["corpus"], CORPUS)
+            with closing(ledger.connect()) as db:
+                payload, = db.execute("SELECT payload FROM sessions WHERE day=?", (self.ranked_on,)).fetchone()
+            self.assertEqual(payload, original)
 
     def test_reinvest_at_close_on_stop_target_and_deadline(self):
         for outcome, bar, sold, sessions in [
