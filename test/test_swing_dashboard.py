@@ -52,11 +52,18 @@ class DashboardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             ledger = Ledger(temp)
             ledger.commit(self.session, None)
+            ledger.set_multiple(5)
             report = weekly_scan(ledger, self.session)
             self.assertEqual(report["count"], 3)
+            self.assertEqual(report["multiple"], 5)
             # All three are in one industry. The normal two-per-industry limit applies.
             self.assertEqual([s["symbol"] for s in report["rows"]], ["B", "C"])
+            for row in report["rows"]:
+                self.assertEqual(row["stop"], row["reference"] - row["risk"])
+                self.assertEqual(row["target"], row["reference"] + 5 * row["risk"])
+                self.assertEqual(row["deadline"], "2026-05-01")
             self.assertEqual(report, json.loads((Path(temp) / "last_scan.json").read_text()))
+            ledger.set_multiple(10)
             self.assertEqual(ledger.history(), [self.session])
             market.return_value.history.side_effect = MarketError("Market file missing")
             with self.assertRaises(MarketError):

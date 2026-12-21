@@ -91,10 +91,13 @@ def weekly_scan(ledger, latest):
     holidays = get_holidays()
     history = NSEMarket(ledger.root / "archive").history(day, members.index, holidays)
     ranked = rank_setups(history, members)
-    # Reuse the same industry caps as an empty book. No writes or simulated entries here.
-    shortlist, _ = advance(day, [], {}, ranked, ledger.multiple(), holidays)
+    # Preview the plans for an empty portfolio using the tracker’s selection rules.
+    multiple = ledger.multiple()
+    shortlist, _ = advance(day, [], {}, ranked, multiple, holidays)
     report = {"day": latest.day, "count": len(ranked), "members": len(members),
-              "rows": [asdict(p.setup) for p in shortlist]}
+              "scanned_at": datetime.now(IST).isoformat(), "multiple": multiple,
+              "rows": [dict(asdict(p.setup), stop=p.stop, target=p.target, deadline=p.deadline)
+                       for p in shortlist]}
     # Never mix a manual shortlist with the immutable positions ledger.
     with NamedTemporaryFile(mode="w", dir=ledger.root, delete=False, encoding="utf-8") as temp:
         json.dump(report, temp, allow_nan=False)
@@ -142,7 +145,8 @@ def read_study(path, modified):
 def dashboard_data(ledger):
     history = ledger.history()
     check = ledger.last_check()
-    data = dict(page="weekly", feedback=st.session_state.pop("feedback", None),
+    # A timed fragment rerun can replace the callback render before it reaches the browser.
+    data = dict(page="weekly", feedback=st.session_state.get("feedback"),
                 multiple=ledger.multiple(), multiples=MULTIPLES, slots=SLOTS,
                 maxSessions=MAX_SESSIONS, warning=check[1] if check else "")
     if not history:

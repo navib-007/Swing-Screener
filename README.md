@@ -18,15 +18,36 @@ The first scan downloads NSE history and can take several minutes. Then open **[
 ## Use the dashboard
 
 - **Update prices** checks the latest available NSE close.
-- **Run weekly scan** ranks new candidates and keeps active picks.
+- **Run weekly scan** explains the momentum strategy and why each shortlisted stock qualified. It shows the close used as the entry reference, provisional stop and target, risk to reward, and latest exit date. **Last scan** reopens the result.
 - **Select a stock** to see why it qualified, its entry, stop-loss, target and deadline.
 - **Portfolio breakdown** shows cash, realized P/L and open P/L.
 - **Daily history** lets you review and export results by week.
 - **Risk settings** lets you choose 1:3, 1:5 or 1:10 for future picks.
 
+Prices on the dashboard are rounded to the nearest rupee. Fills, stop checks and P/L use exact prices.
+
 Leave the app running for **6 PM IST weekday updates**. After a stop, target or three-week exit, the tracker reinvests at that day’s close if a previously ranked stock qualifies. Otherwise, the next qualifying pick waits for the next open.
 
 Use `docker compose stop` to pause. Run `docker compose start` and reopen the dashboard to resume. Docker keeps your history in a volume.
+
+## Update the weekly scan dashboard on Oracle
+
+Run this on the Oracle VM with the existing `swing-screener` container.
+
+```sh
+(
+  set -e
+  cd ~/Swing-Screener
+  git pull --ff-only origin feature/weekly-swing-picks
+  sudo docker build -t swing-screener .
+  sudo docker cp src/ui/swing.py swing-screener:/opt/program/src/ui/swing.py
+  sudo docker cp src/ui/dashboard/dashboard.js swing-screener:/opt/program/src/ui/dashboard/dashboard.js
+  sudo docker cp src/ui/dashboard/dashboard.css swing-screener:/opt/program/src/ui/dashboard/dashboard.css
+  sudo docker restart swing-screener
+)
+```
+
+Reopen the dashboard and click **Run weekly scan** once to save a shortlist with trade plans.
 
 ## Increase the Oracle paper corpus to ₹5 lakh
 

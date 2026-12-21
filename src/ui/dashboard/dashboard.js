@@ -30,7 +30,9 @@ const icons = {
 const icon = (name, size=18) => `<svg class="icon i-${name}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[name]}"/></svg>`;
 const esc = value => String(value??'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const format = new Intl.NumberFormat('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const whole = new Intl.NumberFormat('en-IN',{maximumFractionDigits:0});
 const money = n => n==null ? '—' : '₹'+format.format(n/100);
+const price = n => n==null ? '—' : '₹'+whole.format(n/100);
 const sign = n => n>0 ? '+' : n<0 ? '−' : '';
 const tone = n => n>0 ? 'green' : n<0 ? 'red' : '';
 const profit = n => n==null ? '—' : sign(n)+money(Math.abs(n));
@@ -64,7 +66,7 @@ function sparkline(points,id,big=false) {
   const W=big?540:108, H=big?132:36, margin=4;
   const xy=prices.map((n,i)=>[margin+(W-margin*2)*i/(points.length-1),margin+(H-margin*2)*(hi===lo?0.5:(hi-n)/(hi-lo))]);
   const d=xy.map(([x,y],i)=>`${i?'L':'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
-  const [x,y]=xy.at(-1), label=`${points.length} closing prices, ${date(points[0][0])} to ${date(points.at(-1)[0])}, ${money(prices[0])} to ${money(prices.at(-1))}`;
+  const [x,y]=xy.at(-1), label=`${points.length} closing prices, ${date(points[0][0])} to ${date(points.at(-1)[0])}, ${price(prices[0])} to ${price(prices.at(-1))}`;
   return `<svg class="spark ${prices.at(-1)>=prices[0]?'green':'red'}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}" preserveAspectRatio="none">
   <title>${label}</title><defs><linearGradient id="g-${id}" x1="0" x2="0" y1="0" y2="1">
   <stop stop-color="currentColor" stop-opacity=".21"/><stop offset="100%" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
@@ -107,9 +109,9 @@ function identity(p){
 }
 
 function levels(p) {
-  const pct=price=>Math.min(100,Math.max(0,100*(price-p.stop)/(p.target-p.stop)));
+  const pct=n=>Math.min(100,Math.max(0,100*(n-p.stop)/(p.target-p.stop)));
   return `<span class="levels" title="Entry tick and latest close dot. Risk to reward 1:${p.multiple}">
-    <span><b class="red">${money(p.stop)}</b><b class="green">${money(p.target)}</b></span>
+    <span><b class="red">${price(p.stop)}</b><b class="green">${price(p.target)}</b></span>
     <span class="track" style="--entry:${pct(p.entry??p.reference)}%">${p.last==null?'':`<i style="left:${pct(p.last)}%"></i>`}</span></span>`;
 }
 
@@ -118,8 +120,8 @@ function row(p,prices){
   return `<button class="position cols" data-act="stock" data-slot="${p.slot}">
     ${identity(p)}
     <span class="trend" data-label="20-session trend">${sparkline(prices[p.symbol],p.slot)}</span>
-    <span class="entry" data-label="${p.entry?'Entry':'Reference'}">${money(p.entry??p.reference)}<small>${p.entry?p.quantity+(p.quantity===1?' share':' shares'):'Reference'}</small></span>
-    <span class="latest" data-label="Latest">${money(p.last)}</span>
+    <span class="entry" data-label="${p.entry?'Entry':'Reference'}">${price(p.entry??p.reference)}<small>${p.entry?p.quantity+(p.quantity===1?' share':' shares'):'Reference'}</small></span>
+    <span class="latest" data-label="Latest">${price(p.last)}</span>
     <span class="pl ${tone(p.total)}" data-label="Profit / loss">${profit(p.total)}<small>${p.pnl==null?"":profit(p.pnl)+" /sh"}</small></span>
     <span class="ret">${chip(p.change)}</span>
     <span class="band" data-label="Stop loss / Target">${levels(p)}</span>
@@ -165,6 +167,11 @@ function allocation(data) {
     <button class="btn" data-act="account-csv">${icon('download',16)} Export daily totals</button>`;
 }
 
+function distanceFromHigh(distance) {
+  return distance===0?'at the previous 20-session high':
+    `${Math.abs(distance).toFixed(2)}% ${distance>0?'above':'below'} the previous 20-session high`;
+}
+
 function detail(p,data) {
   const s=p.setup, points=data.prices[p.symbol]||[], basis=p.entry??p.reference;
   const kv=(label,value)=>`<span><small>${label}</small><b>${value}</b></span>`;
@@ -173,31 +180,72 @@ function detail(p,data) {
     <p class="sub">${esc(s.industry)} · Ranked ${date(p.ranked,true)} · Score ${p.score.toFixed(2)}/100</p>
     <p>${p.entry?`${p.quantity} shares · ${money(p.cost)} invested · ${date(p.opened,true)} at the ${p.fill.toLowerCase()}`:'Awaiting the next open'} · Slot ${p.slot} · ${money(p.capital)} allocated</p>
     ${p.note?`<p class="notice">${esc(p.note)}</p>`:''}
-    <div class="kv">${kv(p.entry?'Entry':'Reference',money(basis))}${kv('Latest',money(p.last))}
+    <div class="kv">${kv(p.entry?'Entry':'Reference',price(basis))}${kv('Latest',price(p.last))}
     ${kv('Position P/L',`<span class="${tone(p.total)}">${profit(p.total)}</span>`)}
     ${kv('P/L per share',`<span class="${tone(p.pnl)}">${profit(p.pnl)}</span>`)}${kv('Exit by',date(p.deadline,true))}</div>
     ${points.length>1?`<section class="plot"><div><b>NSE closing prices</b><small>${points.length} sessions</small></div>
-    ${sparkline(points,'detail',true)}<div><small>${date(points[0][0])} · ${money(points[0][1])}</small><small>${date(points.at(-1)[0])} · ${money(points.at(-1)[1])}</small></div></section>`:''}
+    ${sparkline(points,'detail',true)}<div><small>${date(points[0][0])} · ${price(points[0][1])}</small><small>${date(points.at(-1)[0])} · ${price(points.at(-1)[1])}</small></div></section>`:''}
     <h2>Why this stock?</h2>
     <div class="facts">
     <p><b>Momentum</b> The stock gained ${s.momentum.toFixed(2)}% over 20 sessions. RSI was ${s.rsi.toFixed(1)}. Its 50-day average was ${trend} its 200-day average.</p>
-    <p><b>Breakout potential</b> The close was ${Math.abs(s.distance_high).toFixed(2)}% ${s.distance_high>0?'above':'below'} the previous 20-session high. The prior 10-session range was ${s.base_range.toFixed(2)}%.</p>
+    <p><b>Breakout potential</b> The close was ${distanceFromHigh(s.distance_high)}. The prior 10-session range was ${s.base_range.toFixed(2)}%.</p>
     <p><b>Trading activity</b> Volume was ${s.volume_ratio.toFixed(2)}× its usual 20-session level. Average turnover was ₹${s.turnover_cr} crore per day.</p></div>
     <h2>Trade plan · 1:${p.multiple}</h2>
     <div class="rangehead"><span>Stop loss</span><span>Target</span></div>${levels(p)}
-    <p>Planned risk is <b>${money(s.risk)} per share</b>. The five-session low was ₹${format.format(s.swing_low)} and the 14-session average true range was ₹${format.format(s.atr)}. The target needs a ${(100*p.multiple*s.risk/basis).toFixed(1)}% rise from ${p.entry?'entry':'the reference price'}.</p>
-    <div class="kv">${data.multiples.map(m=>kv(`1:${m}${p.multiple===m?' · selected':''}`,money(basis+s.risk*m))).join('')}</div>
+    <p>Planned risk is <b>${price(s.risk)} per share</b>. The five-session low was ₹${whole.format(s.swing_low)} and the 14-session average true range was ₹${whole.format(s.atr)}. The target needs a ${(100*p.multiple*s.risk/basis).toFixed(1)}% rise from ${p.entry?'entry':'the reference price'}.</p>
+    <div class="kv">${data.multiples.map(m=>kv(`1:${m}${p.multiple===m?' · selected':''}`,price(basis+s.risk*m))).join('')}</div>
     <p class="sub">${p.entry?'Only the selected target applies to this pick.':'Reference levels are provisional until the next market open.'} Scores measure fit to the rules. They cannot predict returns.</p>`;
 }
 
+const scoreWeights = [
+  ['20-session momentum',35],['Relative volume',25],['Distance from previous high',20],
+  ['50-day average above 200-day',10],['Tight 10-session range',10]
+];
+const stockFilters = `We require 201 consistent sessions, a price of at least ₹100 and 20-session average turnover of at least ₹10 crore.
+  The close must be above the 50-day average and a rising 20-day average. The stock must have gained over 20 sessions,
+  have RSI of 50–65 and close between 5% below and 3% above the previous 20-session high.
+  The planned stop can be at most 7% below the reference close.`;
+
+function scanPick(s,rank,held) {
+  return `<article class="scan-pick">
+    <div class="scan-pick-head"><div><h3>${rank}. ${esc(s.symbol)}</h3><small>${esc(s.name)} · ${esc(s.industry)}
+      ${held?' · In active picks':''}</small></div><span class="scan-score"><b>${s.score.toFixed(2)}</b> / 100</span></div>
+    <dl class="scan-levels">
+      <div><dt>Entry reference</dt><dd>${price(s.reference)}</dd></div>
+      <div><dt>Stop-loss</dt><dd class="red">${price(s.stop)}</dd></div>
+      <div><dt>Target</dt><dd class="green">${price(s.target)}</dd></div>
+    </dl>
+    ${s.deadline?`<small class="scan-deadline">Exit by <b>${date(s.deadline,true)}</b> · Risk ${price(s.risk)} per share</small>`:''}
+    <p><b>Why it qualified</b> It gained ${s.momentum.toFixed(2)}% over 20 sessions and closed ${distanceFromHigh(s.distance_high)}.</p>
+    <small>RSI ${s.rsi.toFixed(1)} · Volume ${s.volume_ratio.toFixed(2)}× its prior 20-session average
+      · ₹${s.turnover_cr} crore average daily turnover · ${s.base_range.toFixed(2)}% prior 10-session range
+      ${s.sma50>s.sma200?' · 50-day average above 200-day average':''}</small>
+  </article>`;
+}
+
 function scanResults(data) {
-  const {count,day,rows,members}=data.scan;
+  const {count,day,rows,members,multiple}=data.scan;
   const held=new Set(data.active.map(p=>p.symbol));
-  return `<h2>Weekly scan results</h2><p>${date(day,true)} · ${count} qualified from ${members} index members</p>
-    <div class="notice">These are the highest-ranked setups for a fresh selection. Open picks stay in place until a stop, target or deadline. The tracker checks for replacements every trading day.</div>
-    ${rows.map((s,i)=>`<div class="result"><b>${i+1}</b><div><strong>${esc(s.symbol)}</strong> ${held.has(s.symbol)?'<small>In active picks</small>':''}
-    <p>${s.momentum.toFixed(2)}% gain over 20 sessions · ${s.volume_ratio.toFixed(2)}× volume · RSI ${s.rsi.toFixed(1)}</p></div><b>${s.score.toFixed(2)}<small> / 100</small></b></div>`).join('')||'<p>No qualifying setups at this close.</p>'}
-    ${rows.length?`<button data-act="shortlist" class="btn">${icon('download',16)} Export shortlist</button>`:''}`;
+  return `<h2>Weekly scan results</h2>
+    <p class="scan-meta">${date(day,true)} close · ${rows.length} shortlisted · ${count} qualified from ${members} index members</p>
+    <section class="scan-strategy">
+      <h3>Momentum near a recent high</h3>
+      <p>The scan looks for liquid stocks in an uptrend that are trading near their previous 20-session high.</p>
+      <details><summary>How stocks qualify and rank</summary>
+        <p>${stockFilters}</p>
+        <ul>${scoreWeights.map(([label,points])=>`<li>${label} <b>${points} points</b></li>`).join('')}</ul>
+        <p>Momentum and volume are ranked against other liquid stocks. The two-stock limit per industry can move a lower-scoring stock into the shortlist. The score measures fit to the rules.</p>
+        <p>The stop is one risk amount below the entry reference. The target is the selected multiple of that risk above it. Risk uses the five-session low and 14-session average true range.</p>
+      </details>
+    </section>
+    ${rows.length?`
+      ${multiple==null?`<p class="notice">This saved scan has reference prices only. Run a new weekly scan for stops and targets.</p>`:
+        `<p class="scan-meta"><b>Risk to reward 1:${multiple}</b> · Prices shown in whole rupees<br>
+        Entry reference is the scan-day close. If selected as a new signal, the pick uses the next open and recalculates its stop and target from the fill.
+        Existing positions keep their own levels.</p>`}
+      <div class="scan-picks">${rows.map((s,i)=>scanPick(s,i+1,held.has(s.symbol))).join('')}</div>
+      <button data-act="shortlist" class="btn">${icon('download',16)} Export shortlist</button>`:
+      '<p>No qualifying setups at this close.</p>'}`;
 }
 
 function riskSettings(data) {
@@ -214,10 +262,9 @@ function strategy(data) {
   return `<div class="method">
     <div class="explain"><article><h2>How stocks qualify</h2>
     <p>At the latest close, ${data.qualified} stocks passed the screen. We matched ${data.quoted} regular equity quotes across ${data.members} members of the Nifty Total Market index.</p>
-    <p>We require 201 consistent sessions, a price of at least ₹100 and 20-session average turnover of at least ₹10 crore.</p>
-    <p>The price must exceed both a rising 20-day average and the 50-day average. We look for a positive 20-session return, RSI of 50–65 and a close between 5% below and 3% above the previous 20-session high. Risk is capped at 7% of the reference close.</p></article>
+    <p>${stockFilters}</p></article>
     <article><h2>Selection score</h2>
-    ${[['20-session momentum',35],['Relative volume',25],['Distance from previous high',20],['50-day average above 200-day',10],['Tight 10-session range',10]].map(([name,n])=>`<div class="weight"><span>${name}</span><i><b style="width:${n/35*100}%"></b></i><b>${n}</b></div>`).join('')}
+    ${scoreWeights.map(([name,n])=>`<div class="weight"><span>${name}</span><i><b style="width:${n/35*100}%"></b></i><b>${n}</b></div>`).join('')}
     <p>Momentum and volume use percentiles among liquid stocks. The score measures fit out of 100. It does not predict the odds of a profit. Each industry can fill up to two slots.</p></article></div>
     <details open><summary>Entry, stop loss and target</summary>
     <p>New signals enter at the next trading session’s open. Replacements can enter at the exit day’s close using the previous session’s rankings. Risk per share is the larger of 1.5 times the 14-session average true range (ATR) and the distance from the reference close to the five-session low plus 0.1 ATR.</p>
@@ -278,7 +325,7 @@ function historyView(data,state) {
       <button class="allocation" data-act="account-csv">${icon('download',15)} Daily totals</button></div>${graph}
     <div class="scroll"><table><thead><tr>${['Date','Stock','Status','Shares','Entry','Last / exit','P/L','P/L per share','Return','Stop loss','Target','R:R'].map(label=>`<th>${label}</th>`).join('')}</tr></thead>
     <tbody>${rows.map(p=>`<tr><td>${date(p.day)}</td><td><b>${esc(p.symbol)}</b></td><td>${esc(p.status)}${p.note?`<small>${esc(p.note)}</small>`:''}</td>
-      <td>${p.quantity||'—'}</td><td>${money(p.entry)}<small>${esc(p.fill)}</small></td><td>${money(p.last)}</td><td class="${tone(p.total)}">${profit(p.total)}</td><td class="${tone(p.pnl)}">${profit(p.pnl)}</td><td>${chip(p.change)}</td><td>${money(p.stop)}</td><td>${money(p.target)}</td><td>1:${p.multiple}</td></tr>`).join('')}</tbody></table></div>
+      <td>${p.quantity||'—'}</td><td>${price(p.entry)}<small>${esc(p.fill)}</small></td><td>${price(p.last)}</td><td class="${tone(p.total)}">${profit(p.total)}</td><td class="${tone(p.pnl)}">${profit(p.pnl)}</td><td>${chip(p.change)}</td><td>${price(p.stop)}</td><td>${price(p.target)}</td><td>1:${p.multiple}</td></tr>`).join('')}</tbody></table></div>
     <footer>End-of-day values or simulated exit prices. Blank returns indicate pending entries or unavailable prices.</footer>`;
 }
 
@@ -314,6 +361,19 @@ function exportPositions(rows,filename){
   })),filename);
 }
 
+function exportShortlist(scan) {
+  const roundedPrice=n=>n==null?null:Math.round(rupees(n));
+  exportCSV(scan.rows.map((s,i)=>({
+    Rank:i+1, Stock:s.symbol, Company:s.name, Industry:s.industry, Score:s.score, 'Scan date':scan.day,
+    'Entry reference ₹':roundedPrice(s.reference), 'Stop-loss ₹':roundedPrice(s.stop),
+    'Target ₹':roundedPrice(s.target), 'Risk per share ₹':roundedPrice(s.risk),
+    'Risk to reward':scan.multiple==null?null:'1:'+scan.multiple, 'Exit by':s.deadline,
+    '20-session return %':s.momentum, 'Distance from prior 20-session high %':s.distance_high,
+    'Relative volume':s.volume_ratio, RSI:s.rsi, 'Average daily turnover ₹ crore':s.turnover_cr,
+    'Prior 10-session range %':s.base_range
+  })), 'shortlist-'+scan.day);
+}
+
 function workspace(data,state) {
   const tabs=[['active','Active picks','brief'],['log','Daily history','history'],['strategy','Strategy','book']];
   const log=state.tab==='log', active=state.tab==='active';
@@ -328,8 +388,8 @@ function workspace(data,state) {
   if(!data.day) return header+'<p class="empty">Waiting for the first NSE price history. The initial scan may take several minutes.</p>';
   const events=data.exits.map(p=>{
     const next=data.active.find(n=>n.slot===p.slot);
-    return `<div class="notice">${esc(p.symbol)} · ${esc(p.status)} ${p.last?money(p.last):''} · ${profit(p.total)} (${percent(p.change)}).
-      ${next?esc(next.symbol)+(next.entry?` · ${next.quantity} shares at ${money(next.entry)} on the close.`:' queued for the next open.'):data.balances[p.slot-1]==null?'Awaiting price review.':'Waiting for a new setup.'}</div>`;
+    return `<div class="notice">${esc(p.symbol)} · ${esc(p.status)} ${p.last?price(p.last):''} · ${profit(p.total)} (${percent(p.change)}).
+      ${next?esc(next.symbol)+(next.entry?` · ${next.quantity} shares at ${price(next.entry)} on the close.`:' queued for the next open.'):data.balances[p.slot-1]==null?'Awaiting price review.':'Waiting for a new setup.'}</div>`;
   }).join('');
   return `${header}${metrics(data)}${events}
     ${data.account.total==null?'<div class="notice problem">Overall P/L is unavailable while prices need review. Unverified proceeds cannot be reinvested.</div>':''}
@@ -348,7 +408,7 @@ function workspace(data,state) {
       ${data.scan?`<button data-act="last-scan">${icon('scan',16)} Last scan · ${date(data.scan.day)}</button>`:''}
       <button data-act="risk">${icon('sliders',16)} Risk settings · 1:${data.multiple}</button>
     </div>
-    <p class="disclaimer">Paper trades only. Returns exclude fees, taxes and slippage. Positions close at the stop, target or three-week limit.</p>`;
+    <p class="disclaimer">Paper trades only. Prices are shown in whole rupees. Returns exclude fees, taxes and slippage.</p>`;
 }
 
 export default function({data, parentElement, setTriggerValue}) {
@@ -364,6 +424,7 @@ export default function({data, parentElement, setTriggerValue}) {
     state.modal={kind,slot};
     const content=kind==='account'?allocation(data):kind==='stock'?detail(pick,data):kind==='scan'?scanResults(data):kind==='risk'?riskSettings(data):
      `<h2>Menu</h2><div class="mobilelinks">${[...pages,['config','settings','Configuration'],['about','help','About']].map(([key,i,title])=>`<a href="?view=${key}">${icon(i)}${title}</a>`).join('')}</div>`;
+    dialog.classList.toggle('scan-dialog',kind==='scan');
     dialog.innerHTML=`<div class="dialogbody"><button data-act="close" class="plain close" aria-label="Close">${icon('x',22)}</button>${content}</div>`;
     dialog.setAttribute('aria-label',pick?pick.symbol:kind==='account'?'Portfolio breakdown':kind==='scan'?'Weekly scan results':kind==='risk'?'Risk settings':'Menu');
     dialog.onclose=()=>{state.modal=null};
@@ -383,13 +444,14 @@ export default function({data, parentElement, setTriggerValue}) {
     paint();
     setTriggerValue('action',{type,value,id:Date.now()});
   }
-  const reply=data.feedback;
+  const reply=data.feedback?.id===state.replyId?null:data.feedback;
   // Keep focused controls and open detail panels intact on the minute refresh.
-  const version=JSON.stringify([data.day,data.updated,data.multiple,data.warning,data.study?.end,data.scan?.day]);
+  const version=JSON.stringify([data.day,data.updated,data.multiple,data.warning,data.study?.end,data.scan?.day,data.scan?.scanned_at]);
   if(!state.rendered||version!==state.version||reply){
     state.rendered=true;
     state.version=version;
     if(reply){
+      state.replyId=reply.id;
       state.busy='';
       state.error=!!reply.error;
       state.message=reply.error||reply.message;
@@ -431,11 +493,7 @@ export default function({data, parentElement, setTriggerValue}) {
       case 'export':
         if(state.tab==='log') return exportPositions(historyRows(data,state).rows, 'swing-'+state.week);
         return exportPositions([...root.querySelectorAll('.position')].map(row=>data.active.find(p=>p.slot===+row.dataset.slot)),'picks-'+data.day);
-      case 'shortlist':
-        return exportCSV(data.scan.rows.map((s,i)=>({
-          Rank:i+1, Stock:s.symbol, Company:s.name, Industry:s.industry, Score:s.score,
-          'Reference ₹':s.reference/100,'20-session return %':s.momentum,'Relative volume':s.volume_ratio,RSI:s.rsi
-        })), 'shortlist-'+data.scan.day);
+      case 'shortlist': return exportShortlist(data.scan);
       case 'last-scan': return show('scan');
       case 'replay': return exportCSV(data.study.trades, 'replay-'+data.study.end);
     }

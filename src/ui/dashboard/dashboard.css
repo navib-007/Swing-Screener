@@ -27,7 +27,7 @@ small{font-size:12px;font-weight:450;display:block;color:var(--sub)}
 .red{color:var(--red)}
 .wrap{width:91%;max-width:1360px;margin:auto}
 header{background:var(--panel);border-bottom:1px solid var(--line)}
-.top,nav,.tools,.heading,.actions,.meta,.bar,.tabs,.bar-actions,.schedule,.history-controls,.stockhead,.kv,.stock,.legend,footer,footer>span,.schedule span,.gain,.paper,.notice,.select,.rangehead,.levels>span:first-child,.plot>div,.metrics h3,.weight,.result,.split strong,.split b{display:flex;align-items:center}
+.top,nav,.tools,.heading,.actions,.meta,.bar,.tabs,.bar-actions,.schedule,.history-controls,.stockhead,.kv,.stock,.legend,footer,footer>span,.schedule span,.gain,.paper,.notice,.select,.rangehead,.levels>span:first-child,.plot>div,.metrics h3,.weight,.split strong,.split b{display:flex;align-items:center}
 .top{height:70px;gap:54px}
 .brand{font-weight:760;font-size:21px;letter-spacing:-.9px;gap:10px;white-space:nowrap}
 nav{gap:30px;height:100%}
@@ -175,11 +175,31 @@ h2{font-size:18px;letter-spacing:-.5px;font-weight:670}
 .dialogbody .track{margin:12px 0 15px;height:7px}
 .mobilelinks{display:grid;gap:2px;margin-top:14px}
 .mobilelinks a{justify-content:flex-start;border-top:1px solid var(--line);padding:13px 5px}
-.result{gap:16px;padding:15px 0;border-top:1px solid var(--line)}
-.result>b:first-child{width:29px;height:29px;display:grid;place-items:center;color:var(--blue);background:var(--soft);border-radius:8px;flex:none}
-.result p{font-size:13px;margin:3px 0 0}
-.result small{display:inline-block;margin-left:5px}
-.result>b:last-child{margin-left:auto;text-align:right}
+.scan-dialog{width:min(710px,94vw)}
+.scan-dialog .scan-meta{font-size:13px}
+.scan-strategy{padding:14px 16px;background:var(--soft);border-radius:10px}
+.scan-strategy p{margin:4px 0 8px;font-size:13px}
+.scan-strategy summary{cursor:pointer;color:var(--blue);font-weight:600}
+.scan-strategy ul{margin:6px 0;padding-inline-start:18px;font-size:13px;color:var(--sub)}
+.scan-strategy li b{color:var(--ink)}
+.scan-picks{display:grid;gap:10px;margin:14px 0 18px}
+.scan-pick{border:1px solid var(--line);border-radius:11px;padding:14px 16px}
+.scan-pick-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.scan-pick-head h3{font-size:15px}
+.scan-score{font-size:12px;color:var(--sub);white-space:nowrap}
+.scan-score b{color:var(--blue);font-size:14px;font-variant-numeric:tabular-nums}
+.scan-levels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;
+  padding:8px 10px;margin:10px 0 6px;border-radius:8px;background:var(--tint)}
+.scan-levels>div{display:flex;flex-direction:column;justify-content:space-between}
+.scan-levels dt{font-size:12px;color:var(--sub)}
+.scan-levels dd{margin:0;font-size:17px;font-weight:680;font-variant-numeric:tabular-nums}
+.scan-pick p{margin:8px 0 2px;font-size:13px}
+.scan-deadline b{color:var(--ink)}
+@media(max-width:480px){
+  .scan-dialog .dialogbody{padding:19px 14px}
+  .scan-dialog .dialogbody>.close{top:10px;right:10px}
+  .scan-pick,.scan-strategy{padding:11px 10px}
+}
 fieldset{border:0;margin:16px 0 10px;padding:0}
 legend{font-weight:600;margin-bottom:12px}
 fieldset label{display:flex;align-items:center;gap:12px;margin-bottom:10px;border:1px solid var(--line);padding:15px;border-radius:10px;cursor:pointer}
