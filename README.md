@@ -40,9 +40,9 @@ Run this on the Oracle VM with the existing `swing-screener` container.
   cd ~/Swing-Screener
   git pull --ff-only origin feature/weekly-swing-picks
   sudo docker build -t swing-screener .
-  sudo docker cp src/ui/swing.py swing-screener:/opt/program/src/ui/swing.py
-  sudo docker cp src/ui/dashboard/dashboard.js swing-screener:/opt/program/src/ui/dashboard/dashboard.js
-  sudo docker cp src/ui/dashboard/dashboard.css swing-screener:/opt/program/src/ui/dashboard/dashboard.css
+  for path in swing/engine.py swing/tracker.py ui/swing.py ui/dashboard/dashboard.js ui/dashboard/dashboard.css; do
+    sudo docker cp "src/$path" "swing-screener:/opt/program/src/$path"
+  done
   sudo docker restart swing-screener
 )
 ```
@@ -51,22 +51,16 @@ Reopen the dashboard and click **Run weekly scan** once to save a shortlist with
 
 ## Increase the Oracle paper corpus to ₹5 lakh
 
-Run these commands on the Oracle VM. The backup captures the current ledger before the change. The build prepares the updated image for future container creation. The three file copies update the existing container before it restarts.
+Run the backup on Oracle before updating.
 
 ```sh
-(
-  set -e
-  cd ~/Swing-Screener
-  git pull --ff-only origin feature/weekly-swing-picks
-  sudo systemctl start swing-backup.service
-  sudo docker build -t swing-screener .
-  sudo docker stop swing-screener
-  sudo docker cp src/swing/engine.py swing-screener:/opt/program/src/swing/engine.py
-  sudo docker cp src/swing/tracker.py swing-screener:/opt/program/src/swing/tracker.py
-  sudo docker cp src/ui/dashboard/dashboard.js swing-screener:/opt/program/src/ui/dashboard/dashboard.js
-  sudo docker start swing-screener
-  sudo docker exec swing-screener python -m swing.tracker --fund-500k
-)
+sudo systemctl start swing-backup.service
+```
+
+Follow the [Oracle dashboard update steps](#update-the-weekly-scan-dashboard-on-oracle), then schedule the contribution.
+
+```sh
+sudo docker exec swing-screener python -m swing.tracker --fund-500k
 ```
 
 The tracker adds ₹50,000 per slot on the first completed NSE session from the next calendar day in IST. Repeat runs of the funding command show the original date. The contribution adds cash and keeps the shares and trade rules of existing plans. New plans use the funded slot balance, including realized gains or losses. Historical snapshots keep the corpus and P/L recorded on those dates.
