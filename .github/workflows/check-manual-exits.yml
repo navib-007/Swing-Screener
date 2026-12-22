@@ -17,9 +17,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Install tracker dependencies
-        run: python -m pip install numpy==2.1.0 pandas==2.2.3 'TA-Lib>=0.6.5,<0.7' requests 'APScheduler<4' streamlit==1.52.2
-      - name: Verify paper portfolio and dashboard
+      - name: Install tracker and browser check dependencies
+        run: |
+          python -m pip install numpy==2.1.0 pandas==2.2.3 'TA-Lib>=0.6.5,<0.7' requests 'APScheduler<4' streamlit==1.52.2 playwright
+          python -m playwright install --with-deps chromium
+      - name: Verify paper tracker accounting
         run: |
           PYTHONPATH=src python -m unittest discover -s test -p 'test_swing*.py'
           node --input-type=module --check < src/ui/dashboard/dashboard.js
+      - name: Verify the manual exit controls
+        run: |
+          export SCREENIPY_SWING_DIR="$RUNNER_TEMP/swing-manual-fixture"
+          export PYTHONPATH="$PWD/src:$PWD/test"
+          python -m streamlit run test/manual_exit_app.py --server.port=18501 --server.address=127.0.0.1 --server.headless=true --browser.gatherUsageStats=false > "$RUNNER_TEMP/streamlit.log" 2>&1 &
+          streamlit_pid=$!
+          trap 'kill "$streamlit_pid"; cat "$RUNNER_TEMP/streamlit.log"' EXIT
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:18501/_stcore/health
+          python test/check_manual_exit_browser.py
