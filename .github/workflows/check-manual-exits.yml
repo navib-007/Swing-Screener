@@ -1,0 +1,25 @@
+name: Check manual paper exits
+on:
+  push:
+    branches: [codex/validate-manual-swing-exits]
+
+permissions:
+  contents: read
+
+jobs:
+  tracker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install tracker dependencies
+        run: python -m pip install numpy==2.1.0 pandas==2.2.3 'TA-Lib>=0.6.5,<0.7' requests 'APScheduler<4' streamlit==1.52.2
+      - name: Verify paper portfolio and dashboard
+        run: |
+          PYTHONPATH=src python -m unittest discover -s test -p 'test_swing*.py'
+          node --input-type=module --check < src/ui/dashboard/dashboard.js
