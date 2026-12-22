@@ -19,14 +19,15 @@ The first scan downloads NSE history and can take several minutes. Then open **[
 
 - **Update prices** checks the latest available NSE close.
 - **Run weekly scan** explains the momentum strategy and why each shortlisted stock qualified. It shows the close used as the entry reference, provisional stop and target, risk to reward, and latest exit date. **Last scan** reopens the result.
-- **Select a stock** to see why it qualified, its entry, stop-loss, target and deadline.
+- **Select a stock** to see why it qualified, its entry, stop-loss, target, and a hold review based on its latest verified closes.
+- **Queue paper sell** in a stock's details requests a sale at the first verified NSE close from the eligible date. Requests at or after 3:30 PM IST start the next trading day. **Cancel pending exit** removes a request while it remains queued.
 - **Portfolio breakdown** shows cash, realized P/L and open P/L.
 - **Daily history** lets you review and export results by week.
 - **Risk settings** lets you choose 1:3, 1:5 or 1:10 for future picks.
 
 Prices on the dashboard are rounded to the nearest rupee. Fills, stop checks and P/L use exact prices.
 
-Leave the app running for **6 PM IST weekday updates**. After a stop, target or three-week exit, the tracker reinvests at that day’s close if a previously ranked stock qualifies. Otherwise, the next qualifying pick waits for the next open.
+Leave the app running for **6 PM IST weekday updates**. **Update prices** also processes eligible paper exits when the NSE file is available. An earlier stop or target can fill before a queued sale. On an exit, the tracker fills the slot with the highest-ranked eligible standby from the prior session at the close. If there is no eligible standby, a fresh qualifying entry waits for the next open.
 
 Use `docker compose stop` to pause. Run `docker compose start` and reopen the dashboard to resume. Docker keeps your history in a volume.
 

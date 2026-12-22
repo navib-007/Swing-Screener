@@ -116,7 +116,7 @@ function levels(p) {
 }
 
 function row(p,prices){
-  const state=p.status==='Open'?(p.sessions?`Day ${p.sessions}`:'At close'):esc(p.status);
+  const state=p.pending_exit?'Exit queued':p.status==='Open'?(p.sessions?`Day ${p.sessions}`:'At close'):esc(p.status);
   return `<button class="position cols" data-act="stock" data-slot="${p.slot}">
     ${identity(p)}
     <span class="trend" data-label="20-session trend">${sparkline(prices[p.symbol],p.slot)}</span>
@@ -172,6 +172,46 @@ function distanceFromHigh(distance) {
     `${Math.abs(distance).toFixed(2)}% ${distance>0?'above':'below'} the previous 20-session high`;
 }
 
+function holdReview(p,data,points) {
+  if(!p.quantity) return '';
+  if(p.last==null||p.note) return `<section class="hold-review"><h3>Hold review</h3>
+    <p>Review the price data first. There is no verified closing price for this position.</p></section>`;
+  const distance = level => percent(100*(level-p.last)/p.last);
+  const remaining = Math.max(0,data.maxSessions-p.sessions);
+  let heading='Trend needs review';
+  let reason='A full set of 20 verified session closes is needed to check the trend.';
+  if(points.length===20&&points.at(-1)[0]===data.day&&points.at(-1)[1]===p.last){
+    const average=points.reduce((sum,[,close])=>sum+close,0)/points.length;
+    const change5=100*(p.last/points.at(-6)[1]-1);
+    const relation=p.last>average?'above':p.last<average?'below':'at';
+    const trendSupportsHold=p.last>average&&change5>0;
+    const roomToTarget=p.target-p.last;
+    const roomToStop=p.last-p.stop;
+    heading=trendSupportsHold?'Trend supports holding':'Recent trend gives a reason to review';
+    reason=`The close is ${relation} its 20-session average of ${price(average)}. The five-session move is ${percent(change5)}.`;
+    if(trendSupportsHold&&roomToTarget<=roomToStop){
+      heading='Uptrend, with limited room to target';
+      reason+=' The target is no farther away than the stop.';
+    }
+  }
+  return `<section class="hold-review">
+    <h3>${heading}</h3><p>${reason}</p>
+    <small>As of ${date(data.day,true)} · To target ${distance(p.target)} · To stop ${distance(p.stop)}
+      · Up to ${remaining} more sessions, or ${date(p.deadline)} if sooner</small>
+  </section>`;
+}
+
+function manualExit(p) {
+  if(!p.quantity) return '';
+  return `<section class="manual-exit">
+    ${p.pending_exit?`<p>Paper exit queued for the first verified NSE close from <b>${date(p.pending_exit,true)}</b>.</p>
+      <button class="btn" data-act="cancel-exit" data-key="${esc(p.key)}">Cancel pending exit</button>`:
+      `<p>Queue a sale at a future NSE close. Requests from 3:30 PM IST onward start the next trading day.
+        Update prices processes eligible exits after 6 PM IST.</p>
+      <button class="btn exit-btn" data-act="queue-exit" data-key="${esc(p.key)}">Queue paper sell</button>`}
+  </section>`;
+}
+
 function detail(p,data) {
   const s=p.setup, points=data.prices[p.symbol]||[], basis=p.entry??p.reference;
   const kv=(label,value)=>`<span><small>${label}</small><b>${value}</b></span>`;
@@ -183,6 +223,7 @@ function detail(p,data) {
     <div class="kv">${kv(p.entry?'Entry':'Reference',price(basis))}${kv('Latest',price(p.last))}
     ${kv('Position P/L',`<span class="${tone(p.total)}">${profit(p.total)}</span>`)}
     ${kv('P/L per share',`<span class="${tone(p.pnl)}">${profit(p.pnl)}</span>`)}${kv('Exit by',date(p.deadline,true))}</div>
+    ${holdReview(p,data,points)}${manualExit(p)}
     ${points.length>1?`<section class="plot"><div><b>NSE closing prices</b><small>${points.length} sessions</small></div>
     ${sparkline(points,'detail',true)}<div><small>${date(points[0][0])} · ${price(points[0][1])}</small><small>${date(points.at(-1)[0])} · ${price(points.at(-1)[1])}</small></div></section>`:''}
     <h2>Why this stock?</h2>
@@ -382,13 +423,14 @@ function workspace(data,state) {
   const header=`<div class="heading"><div><h1>Weekly swing picks <span class="paper">${icon('flask',14)} Paper trading</span></h1>
     <div class="meta">Nifty Total Market ${data.day?`<i></i>${icon('date',15)} ${date(data.day,true)} <i></i> Updated ${esc(data.updated)} IST`:''}</div></div>
     <div class="actions">${action('prices','Update prices','Checking…','refresh')}${action('scan','Run weekly scan','Scanning…','scan')}</div></div>
-    <div class="feedback" role="status">${busy?`<div class="notice">${busy==='scan'?'Ranking eligible stocks from the latest completed session. Open picks stay in place.':busy==='prices'?'Checking NSE closing data. The latest eligible session is available after 6 PM IST.':'Saving your preference…'}</div>`:''}
+    <div class="feedback" role="status">${busy?`<div class="notice">${busy==='scan'?'Ranking eligible stocks from the latest completed session. Open picks stay in place.':busy==='prices'?'Checking NSE closing data. The latest eligible session is available after 6 PM IST.':'Saving your change…'}</div>`:''}
     ${state.message?`<div class="notice ${state.error?'problem':'success'}">${icon(state.error?'info':'check')}${esc(state.message)}<button class="plain" data-act="dismiss" aria-label="Dismiss">${icon('x')}</button></div>`:''}
     ${data.warning?`<div class="notice problem">${esc(data.warning)}</div>`:''}</div>`;
   if(!data.day) return header+'<p class="empty">Waiting for the first NSE price history. The initial scan may take several minutes.</p>';
   const events=data.exits.map(p=>{
     const next=data.active.find(n=>n.slot===p.slot);
-    return `<div class="notice">${esc(p.symbol)} · ${esc(p.status)} ${p.last?price(p.last):''} · ${profit(p.total)} (${percent(p.change)}).
+    const fillLabel=p.status==='Manual exit'?' at the close':'';
+    return `<div class="notice">${esc(p.symbol)} · ${esc(p.status)} ${p.last?price(p.last):''}${fillLabel} · ${profit(p.total)} (${percent(p.change)}).
       ${next?esc(next.symbol)+(next.entry?` · ${next.quantity} shares at ${price(next.entry)} on the close.`:' queued for the next open.'):data.balances[p.slot-1]==null?'Awaiting price review.':'Waiting for a new setup.'}</div>`;
   }).join('');
   return `${header}${metrics(data)}${events}
@@ -446,7 +488,8 @@ export default function({data, parentElement, setTriggerValue}) {
   }
   const reply=data.feedback?.id===state.replyId?null:data.feedback;
   // Keep focused controls and open detail panels intact on the minute refresh.
-  const version=JSON.stringify([data.day,data.updated,data.multiple,data.warning,data.study?.end,data.scan?.day,data.scan?.scanned_at]);
+  const version=JSON.stringify([data.day,data.updated,data.multiple,data.warning,data.study?.end,
+    data.scan?.day,data.scan?.scanned_at,data.active?.map(p=>p.pending_exit)]);
   if(!state.rendered||version!==state.version||reply){
     state.rendered=true;
     state.version=version;
@@ -480,6 +523,7 @@ export default function({data, parentElement, setTriggerValue}) {
       case 'menu': case 'risk': case 'account': return show(a);
       case 'account-csv': return exportAccounts(data);
       case 'prices': case 'scan': return act(a);
+      case 'queue-exit': case 'cancel-exit': return act(a,b.dataset.key);
       case 'reward': return act(a,Number(root.querySelector('input[name=multiple]:checked').value));
       case 'dismiss': state.message='';break;
       case 'theme':

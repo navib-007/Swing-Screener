@@ -116,6 +116,17 @@ def handle_action():
                 raise ValueError("Invalid risk setting.")
             ledger.set_multiple(action["value"])
             feedback["message"] = f"New picks will use 1:{action['value']}. Current targets stay fixed."
+        elif kind in ("queue-exit", "cancel-exit"):
+            pick_key = action.get("value")
+            if not isinstance(pick_key, str):
+                raise MarketError("Select an open paper position first.")
+            if kind == "queue-exit":
+                symbol, eligible = ledger.queue_exit(pick_key)
+                earliest = date.fromisoformat(eligible).strftime("%d %b %Y")
+                feedback["message"] = f"{symbol} queued for the first verified NSE close from {earliest}."
+            else:
+                ledger.cancel_exit(pick_key)
+                feedback["message"] = "Pending paper exit cancelled."
         elif kind in ("prices", "scan"):
             before = ledger.latest()
             latest = refresh(ledger)
@@ -155,11 +166,13 @@ def dashboard_data(ledger):
     last = history[0]
     if last.day < last_due(datetime.now(IST)).isoformat() and not data["warning"]:
         data["warning"] = "Update pending. Showing the most recent completed session."
+    pending_exits = ledger.pending_exits()
     data.update(day=last.day, account=last.account, balances=last.balances,
                 accounts={s.day: s.account for s in history},
                 updated=datetime.fromisoformat(last.updated).strftime("%I:%M %p").lstrip("0"),
                 members=last.members, quoted=last.quoted, qualified=last.qualified,
-                active=[dict(position(p, last.day), setup=asdict(p.setup)) for p in last.active],
+                active=[dict(position(p, last.day), setup=asdict(p.setup),
+                             key=p.key, pending_exit=pending_exits.get(p.key)) for p in last.active],
                 exits=[position(p, last.day) for p in last.exits],
                 log=[position(p, s.day) for s in history for p in s.exits + s.active])
     securities = tuple((p.setup.symbol, p.setup.isin) for p in last.active)

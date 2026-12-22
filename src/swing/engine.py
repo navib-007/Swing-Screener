@@ -272,7 +272,7 @@ def _replacement_price(setup, bar):
 
 
 def advance(day, previous, bars, ranked, multiple, holidays, *,
-            reserves=(), ranked_on=None, balances=None):
+            reserves=(), ranked_on=None, balances=None, manual_exits=()):
     """Mark old holdings first. Only earlier signals can fill at this close."""
     if multiple not in MULTIPLES:
         raise ValueError("Choose a reward multiple of 3, 5 or 10.")
@@ -280,13 +280,16 @@ def advance(day, previous, bars, ranked, multiple, holidays, *,
     blocked = {p.setup.symbol for p in previous}
     for pick in previous:
         marked = evaluate(pick, day, bars.get(pick.setup.symbol), holidays)
+        # Stops and targets can fill earlier in the session. A manual exit uses the verified close.
+        if pick.key in manual_exits and pick.quantity and not marked.outcome and marked.mark is not None:
+            marked = replace(marked, outcome="Manual exit", note="At the NSE close")
         (exits if marked.outcome else active).append(marked)
 
     funds = balances_after(balances if balances is not None else initial_balances(), exits)
     sectors = Counter(p.setup.industry for p in active)
     vacant = sorted(slot for slot in set(range(1, SLOTS + 1)) - {p.slot for p in active}
                     if funds[slot - 1])
-    closed_slots = {p.slot for p in exits if p.outcome in ("Stop", "Target", "Time exit")}
+    closed_slots = {p.slot for p in exits if p.outcome in ("Stop", "Target", "Time exit", "Manual exit")}
     today = day.isoformat()
     deadline = cutoff(day, holidays).isoformat()
 

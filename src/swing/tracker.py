@@ -17,6 +17,7 @@ from .market import MarketError, NSEMarket, get_holidays, get_members
 
 IST = ZoneInfo("Asia/Kolkata")
 UPDATE_HOUR = 18
+MARKET_CLOSE = time(15, 30)
 FUNDED_CORPUS = 500_000 * 100
 DATA_DIR = Path(os.getenv("SCREENIPY_SWING_DIR", Path(__file__).resolve().parents[1] / ".swing"))
 logger = logging.getLogger(__name__)
@@ -89,6 +90,9 @@ class Ledger:
                 CREATE TABLE IF NOT EXISTS capital_contribution(
                     id INTEGER PRIMARY KEY CHECK(id=1), effective TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS manual_exits(
+                    pick_key TEXT PRIMARY KEY, eligible_from TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS checks(
                     id INTEGER PRIMARY KEY CHECK(id=1), checked TEXT, message TEXT
                 );
@@ -122,10 +126,50 @@ class Ledger:
             return [Session.decode(row[0]) for row in db.execute(
                 "SELECT payload FROM sessions ORDER BY day DESC")]
 
+    @staticmethod
+    def _latest(db):
+        row = db.execute("SELECT payload FROM sessions ORDER BY day DESC LIMIT 1").fetchone()
+        return Session.decode(row[0]) if row else None
+
     def latest(self):
         with closing(self.connect()) as db:
-            row = db.execute("SELECT payload FROM sessions ORDER BY day DESC LIMIT 1").fetchone()
-            return Session.decode(row[0]) if row else None
+            return self._latest(db)
+
+    def queue_exit(self, pick_key, now=None):
+        """Schedule a close that has not happened yet, even when the ledger is behind."""
+        local = (now or datetime.now(IST)).astimezone(IST)
+        eligible = local.date() + timedelta(days=local.time() >= MARKET_CLOSE)
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            latest = self._latest(db)
+            pick = next((p for p in latest.active if p.key == pick_key), None) if latest else None
+            if not pick or not pick.quantity:
+                raise MarketError("This paper position is no longer open. Refresh the dashboard.")
+            eligible = max(eligible, date.fromisoformat(latest.day) + timedelta(days=1))
+            while eligible.weekday() >= 5:
+                eligible += timedelta(days=1)
+            db.execute("INSERT OR IGNORE INTO manual_exits VALUES (?, ?)", (pick.key, eligible.isoformat()))
+            saved, = db.execute("SELECT eligible_from FROM manual_exits WHERE pick_key=?", (pick.key,)).fetchone()
+            return pick.setup.symbol, saved
+
+    def cancel_exit(self, pick_key):
+        with closing(self.connect()) as db, db:
+            deleted = db.execute("DELETE FROM manual_exits WHERE pick_key=?", (pick_key,)).rowcount
+            if not deleted:
+                raise MarketError("This exit is no longer queued. Refresh the dashboard.")
+
+    def pending_exits(self):
+        with closing(self.connect()) as db:
+            return dict(db.execute("SELECT pick_key, eligible_from FROM manual_exits"))
+
+    @staticmethod
+    def _due_exits(db, day):
+        return frozenset(key for key, in db.execute(
+            "SELECT pick_key FROM manual_exits WHERE eligible_from <= ?", (day,)))
+
+    def due_exits(self, day):
+        with closing(self.connect()) as db:
+            return self._due_exits(db, day)
 
     def last_check(self):
         with closing(self.connect()) as db:
@@ -170,7 +214,7 @@ class Ledger:
                 raise MarketError("Only the latest completed close can supply standby stocks.")
             self._store_reserves(db, day, ranked)
 
-    def commit(self, session, previous, ranked=None):
+    def commit(self, session, previous, ranked=None, *, manual_exits=frozenset()):
         payload = json.dumps(asdict(session), allow_nan=False)
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -182,7 +226,10 @@ class Ledger:
                 raise MarketError("The tracker was updated concurrently. Refresh again.")
             if session.corpus != self._corpus_on(db, session.day):
                 raise MarketError("The capital contribution changed during the update. Refresh again.")
+            if manual_exits != self._due_exits(db, session.day):
+                raise MarketError("The manual exit queue changed during the update. Refresh again.")
             db.execute("INSERT INTO sessions VALUES (?, ?)", (session.day, payload))
+            db.executemany("DELETE FROM manual_exits WHERE pick_key=?", ((p.key,) for p in session.exits))
             if ranked is not None:
                 self._store_reserves(db, session.day, ranked)
             return session
@@ -227,9 +274,10 @@ def record_session(day, ledger, previous, market, members, holidays, bars):
     # Prevent a former index constituent from entering as a new holding.
     reserves = [s for s in ledger.reserves(previous.day)
                 if s.symbol in members.index and s.isin == members.at[s.symbol, "isin"]] if previous else []
+    manual_exits = ledger.due_exits(day.isoformat())
     active, exits = advance(day, previous.active if previous else [], current, ranked,
                             reward, holidays, reserves=reserves, balances=balances,
-                            ranked_on=previous.day if previous else None)
+                            ranked_on=previous.day if previous else None, manual_exits=manual_exits)
     if corpus == FUNDED_CORPUS:
         # A missing exit price leaves proceeds unknown, but spare cash is known.
         reserve += sum(balances[p.slot - 1] - p.cost for p in exits
@@ -237,7 +285,7 @@ def record_session(day, ledger, previous, market, members, holidays, bars):
     session = Session(day.isoformat(), active, exits, len(members), quoted, len(ranked),
                       datetime.now(IST).isoformat(timespec="seconds"),
                       balances_after(balances, exits), corpus=corpus, reserve=reserve)
-    return ledger.commit(session, previous, ranked)
+    return ledger.commit(session, previous, ranked, manual_exits=manual_exits)
 
 
 def refresh(ledger, now=None):

@@ -13,6 +13,7 @@ import pandas as pd
 from test_swing import FRIDAY, MONDAY, plan, quote, setup
 from swing.engine import (CORPUS, INITIAL_SLOT, advance, balances_after,
                           initial_balances, portfolio)
+from swing.market import MarketError
 from swing.tracker import FUNDED_CORPUS, IST, Ledger, Session, record_session
 
 
@@ -69,6 +70,61 @@ class CorpusTests(unittest.TestCase):
             with closing(ledger.connect()) as db:
                 payload, = db.execute("SELECT payload FROM sessions WHERE day=?", (self.ranked_on,)).fetchone()
             self.assertEqual(payload, original)
+
+    def test_manual_exit_books_the_close_and_funds_the_ranked_replacement_once(self):
+        with tempfile.TemporaryDirectory() as root:
+            ledger = Ledger(root)
+            held = replace(plan(), entry=10000, mark=10000, opened=self.ranked_on)
+            previous = ledger.commit(Session(self.ranked_on, [held], [], 2, 2, 2, ""), None)
+            ledger.seed_reserves(self.ranked_on, self.reserves)
+            now = datetime(2026, 4, 13, 14, tzinfo=IST)
+            self.assertEqual(ledger.queue_exit(held.key, now), ("AAA", MONDAY.isoformat()))
+            self.assertEqual(ledger.queue_exit(held.key, now), ("AAA", MONDAY.isoformat()))
+            self.assertEqual(ledger.latest(), previous)
+            members = pd.DataFrame({"isin": ["INAAA", "INBBB"]}, index=["AAA", "BBB"])
+            bars = pd.DataFrame([quote(high=104, close=103), self.bars["BBB"]])
+            with patch("swing.tracker.rank_setups", return_value=[]):
+                result = record_session(MONDAY, ledger, previous, Mock(), members, set(), bars)
+                self.assertEqual(record_session(MONDAY, ledger, previous, Mock(), members, set(), bars), result)
+            sold, = result.exits
+            replacement, = result.active
+            self.assertEqual((sold.outcome, sold.mark, sold.profit), ("Manual exit", 10300, 150000))
+            self.assertEqual((replacement.setup.symbol, replacement.fill, replacement.slot), ("BBB", "Close", 1))
+            self.assertEqual(replacement.capital, INITIAL_SLOT + sold.profit)
+            self.assertEqual(result.account["realized"], sold.profit)
+            self.assertEqual(result.account["unrealized"], 0)
+            self.assertEqual(ledger.pending_exits(), {})
+            self.assertEqual(ledger.history()[-1], previous)
+
+    def test_manual_exit_never_backdates_and_can_be_cancelled(self):
+        with tempfile.TemporaryDirectory() as root:
+            ledger = Ledger(root)
+            held = replace(plan(), entry=10000, mark=10000, opened=self.ranked_on)
+            ledger.commit(Session(self.ranked_on, [held], [], 1, 1, 1, ""), None)
+            after_close = datetime(2026, 4, 13, 15, 30, tzinfo=IST)
+            tuesday = (MONDAY + timedelta(days=1)).isoformat()
+            self.assertEqual(ledger.queue_exit(held.key, after_close), ("AAA", tuesday))
+            self.assertEqual(ledger.due_exits(MONDAY.isoformat()), frozenset())
+            self.assertEqual(ledger.due_exits(tuesday), frozenset({held.key}))
+            ledger.cancel_exit(held.key)
+            self.assertEqual(ledger.pending_exits(), {})
+            with self.assertRaises(MarketError):
+                ledger.queue_exit("stale/pick", after_close)
+
+    def test_manual_exit_preserves_earlier_stops_and_waits_for_verified_prices(self):
+        held = replace(plan(), entry=10000, mark=10000, opened=self.ranked_on)
+        for bars, expected in [({"AAA": quote(low=94)}, "Stop"), ({}, None)]:
+            with self.subTest(expected=expected):
+                active, exits = advance(MONDAY, [held], bars, [], 3, set(), manual_exits={held.key})
+                if expected:
+                    self.assertEqual(exits[0].outcome, expected)
+                else:
+                    self.assertIsNone(active[0].mark)
+                    self.assertFalse(exits)
+        active, exits = advance(MONDAY, [held], {"AAA": quote()}, [setup("BBB")], 3, set(),
+                                manual_exits={held.key})
+        self.assertEqual(exits[0].outcome, "Manual exit")
+        self.assertEqual((active[0].setup.symbol, active[0].status), ("BBB", "Next open"))
 
     def test_reinvest_at_close_on_stop_target_and_deadline(self):
         for outcome, bar, sold, sessions in [
